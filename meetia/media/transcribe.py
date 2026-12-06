@@ -3,20 +3,14 @@
 El audio se extrae con FFmpeg (16 kHz mono, float32). En una GPU NVIDIA se usa
 ``large-v3-turbo``; si la GPU falla (sin CUDA, sin memoria), se repite en CPU
 con ``small``. El modelo se libera al acabar para devolver la VRAM a LM Studio.
-
-Cada transcripción se guarda en ``Documentos\\MeetIA\\transcripciones`` con el
-nombre de la grabación delante, para saber de cuál es. No caducan: una reunión
-se puede volver a abrir semanas después sin transcribirla otra vez.
+Cada transcripción se guarda como reunión (``meetia.store``) y no se repite.
 """
 
 from __future__ import annotations
 
 import glob
-import hashlib
-import json
 import logging
 import os
-import re
 import subprocess
 import sys
 import threading
@@ -26,13 +20,13 @@ from pathlib import Path
 
 from meetia.core.transcript import US_PER_SECOND, Transcript, Word
 from meetia.media.tools import ToolCancelled, run_tool
+from meetia.store import load_transcript, save_transcript
 
 log = logging.getLogger(__name__)
 
 SAMPLE_RATE = 16_000
 # Una reunión larga (2-3 h) tarda más en extraerse que un clip.
 DECODE_TIMEOUT_S = 1800
-STORE_VERSION = 1
 LANGUAGES = {"es": "Español", "auto": "Automático", "en": "Inglés"}
 AUDIO_VIDEO_EXTENSIONS = (".mp3", ".wav", ".m4a", ".ogg", ".opus", ".flac", ".aac", ".wma",
                           ".mp4", ".mkv", ".mov", ".webm", ".avi")
@@ -57,16 +51,6 @@ class WhisperConfig:
             cpu_model=os.environ.get("MEETIA_WHISPER_CPU_MODEL", "small"),
             language=language,
         )
-
-
-def data_dir() -> Path:
-    """Carpeta de datos de MeetIA (``MEETIA_DATA`` o ``Documentos\\MeetIA``)."""
-    override = os.environ.get("MEETIA_DATA")
-    return Path(override) if override else Path.home() / "Documents" / "MeetIA"
-
-
-def transcripts_dir() -> Path:
-    return data_dir() / "transcripciones"
 
 
 def whisper_available() -> bool:
@@ -124,38 +108,6 @@ def decode_audio(ffmpeg: str, path: Path, cancel: threading.Event | None = None)
     return np.frombuffer(output.stdout, dtype=np.float32)
 
 
-def _stored_file(path: Path, model: str, language: str) -> Path:
-    stat = path.stat()
-    raw = f"{STORE_VERSION}|{os.path.normcase(str(path.resolve()))}|{stat.st_size}|{stat.st_mtime_ns}|{model}|{language}"
-    digest = hashlib.sha1(raw.encode("utf-8")).hexdigest()[:10]
-    stem = re.sub(r"[^\w\- ]+", "", path.stem).strip()[:60] or "grabacion"
-    return transcripts_dir() / f"{stem}-{digest}.json"
-
-
-def load_stored(path: Path, models: list[str], language: str) -> Transcript | None:
-    for model in models:
-        file = _stored_file(path, model, language)
-        try:
-            return Transcript.from_dict(json.loads(file.read_text(encoding="utf-8")))
-        except FileNotFoundError:
-            continue
-        except (OSError, ValueError, KeyError, TypeError):
-            log.warning("Transcripción guardada ilegible: %s", file)
-    return None
-
-
-def _store(path: Path, transcript: Transcript, language: str) -> None:
-    target = _stored_file(path, transcript.model, language)
-    try:
-        target.parent.mkdir(parents=True, exist_ok=True)
-        data = {"source": str(path.resolve()), **transcript.to_dict()}
-        tmp = target.with_suffix(".tmp")
-        tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
-        os.replace(tmp, target)
-    except OSError:
-        log.warning("No se pudo guardar la transcripción", exc_info=True)
-
-
 def _run_whisper(audio, model_name: str, device: str, language: str, duration_s: float,
                  cancel: threading.Event, on_progress: Callable[[float], None]) -> tuple[str, list[Word]]:
     os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
@@ -210,7 +162,7 @@ def transcribe_file(
     if config.device in ("auto", "cpu"):
         devices.append("cpu")
     models = {"cuda": config.gpu_model, "cpu": config.cpu_model}
-    stored = load_stored(path, [models[d] for d in devices], language)
+    stored = load_transcript(path, [models[d] for d in devices], language)
     if stored is not None:
         return stored
 
@@ -237,6 +189,6 @@ def transcribe_file(
             last_error = exc
             continue
         transcript = Transcript(language_found, models[device], tuple(words))
-        _store(path, transcript, language)
+        save_transcript(path, transcript, language)
         return transcript
     raise TranscriptionError(f"No se pudo transcribir: {last_error or 'no hay dispositivo disponible'}")

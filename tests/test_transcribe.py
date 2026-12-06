@@ -53,7 +53,7 @@ def test_transcript_is_stored_with_recording_name(tools: FFmpegTools, beeps: Pat
     calls, _ = fake_whisper
     first = transcribe_file(tools.ffmpeg, beeps, WhisperConfig(), threading.Event())
     assert first.words == (Word("hola", 1_000_000, 1_400_000),) and first.model == "large-v3-turbo"
-    (stored,) = (data_dir / "transcripciones").glob("*.json")
+    (stored,) = (data_dir / "reuniones").glob("*.json")
     assert stored.name.startswith("reunión del lunes-")
     assert json.loads(stored.read_text(encoding="utf-8"))["source"] == str(beeps.resolve())
     # La segunda vez se lee de disco, sin Whisper.
