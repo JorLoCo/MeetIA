@@ -27,23 +27,37 @@ from meetia.core.transcript import US_PER_SECOND, Line, format_time
 class Category:
     key: str  # clave en el JSON del modelo
     label: str
-    meaning: str  # para el prompt
+    meaning: str  # definición para el prompt
+    example: str  # un punto inventado de este apartado, para el prompt
 
 
 CATEGORIES = (
     Category("requerimientos", "Requerimientos",
-             "lo que el producto o el trabajo tiene que tener o cumplir"),
+             "lo que el cliente pide que el sistema o producto haga, tenga o cumpla "
+             "(funciones, datos, reglas del negocio)",
+             "El sistema debe enviar un correo al confirmar cada pedido"),
     Category("advertencias", "Advertencias",
-             "riesgos, problemas, límites o cosas con las que hay que tener cuidado"),
-    Category("ideas", "Ideas", "propuestas o sugerencias que no se llegaron a decidir"),
-    Category("arreglos", "Arreglos", "errores o fallos que hay que corregir o cambiar"),
-    Category("decisiones", "Decisiones", "lo que se acordó o se decidió"),
+             "un riesgo, un problema posible o una restricción que hay que tener en cuenta",
+             "Si se borra un cliente se pierden sus facturas"),
+    Category("ideas", "Ideas",
+             "una propuesta o sugerencia que se mencionó pero no se acordó",
+             "Quizá más adelante agregar pagos con tarjeta"),
+    Category("arreglos", "Arreglos",
+             "corregir o cambiar algo que ya existe y falla, está mal o no gusta",
+             "Corregir el total del carrito, que no suma el envío"),
+    Category("decisiones", "Decisiones", "algo que en la reunión quedó acordado",
+             "Los precios se mostrarán con IVA incluido"),
     Category("tareas", "Tareas",
-             "trabajos concretos que se encargaron o que alguien se comprometió a hacer"),
+             "una acción concreta que alguien se comprometió a hacer fuera de la reunión "
+             "(enviar, revisar, preparar, probar…); no es lo que debe hacer el sistema",
+             "Enviar el catálogo actualizado en PDF"),
     Category("fechas_plazos", "Fechas y plazos",
-             "días, fechas u horas concretos: plazos, entregas y próximas reuniones"),
+             "un día, fecha, hora o plazo concreto que se mencionó (entregas, próxima "
+             "reunión); sin fecha o plazo concreto no va aquí",
+             "Entregar la primera versión el viernes 20"),
     Category("dudas", "Dudas sin resolver",
-             "preguntas o temas que quedaron sin respuesta, sin decidir o sin responsable"),
+             "una pregunta que quedó sin respuesta o un tema que quedó sin decidir",
+             "No se sabe si las devoluciones las aprueba el almacén o la tienda"),
 )
 _ORDER = {c.key: i for i, c in enumerate(CATEGORIES)}
 
@@ -72,21 +86,25 @@ STEM_CHARS = 5
 SYSTEM_PROMPT = (
     "Lees la transcripción de un trozo de una reunión de trabajo y extraes sus puntos "
     "importantes. Cada línea empieza con el minuto en que se dijo, entre corchetes.\n\n"
-    "Apartados:\n"
-    + "".join(f"- {c.key}: {c.meaning}.\n" for c in CATEGORIES)
+    "Apartados (definición y un ejemplo):\n"
+    + "".join(f"- {c.key}: {c.meaning}. Ejemplo: «{c.example}».\n" for c in CATEGORIES)
     + "\nReglas:\n"
     "- Escribe cada punto en español, en una frase corta y clara (máximo 25 palabras) que "
     "se entienda sin haber oído la reunión.\n"
     "- No pongas nombres de personas ni digas quién lo dijo o quién lo hará (cliente, "
     "desarrollador, jefe…): escribe solo el contenido, de forma impersonal. Por ejemplo, "
     "«Laura enviará el presupuesto» se escribe «Enviar el presupuesto».\n"
-    "- Lo que no se sabe, no se decidió o no tiene responsable va en dudas, no en tareas ni "
-    "en fechas_plazos.\n"
+    "- Cuando se muestra el sistema en una demostración, lo que solo se narra o se describe "
+    "(«aquí le damos clic», «en esta pantalla aparecen las cajas») no es un punto. Solo lo es "
+    "si alguien pide un cambio, pregunta algo, advierte de algo, acuerda algo o se "
+    "compromete a algo.\n"
+    "- Lo que no se sabe o no se decidió va en dudas, no en tareas ni en decisiones.\n"
     "- \"minuto\": el tiempo entre corchetes de la línea donde se dijo, copiado tal cual "
     "(por ejemplo \"12:34\").\n"
     "- Solo lo que se dice en el texto; no inventes nada. Saludos, charla y relleno no son "
     "puntos.\n"
-    "- No repitas un punto en el mismo apartado. Si un apartado no tiene nada, déjalo vacío."
+    "- No hace falta llenar todos los apartados: si un apartado no tiene nada, déjalo vacío. "
+    "No repitas un punto en el mismo apartado."
 )
 USER_PREFIX = "Transcripción:\n"
 

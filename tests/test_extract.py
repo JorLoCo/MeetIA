@@ -58,7 +58,9 @@ def test_bigger_context_means_bigger_chunks_and_answers() -> None:
 def test_schema_asks_for_every_category() -> None:
     keys = [c.key for c in CATEGORIES]
     assert SCHEMA["required"] == keys and list(SCHEMA["properties"]) == keys
-    assert all(f"- {key}:" in SYSTEM_PROMPT for key in keys)
+    assert all(f"- {c.key}: {c.meaning}. Ejemplo: «{c.example}»." in SYSTEM_PROMPT
+               for c in CATEGORIES)
+    assert "demostración" in SYSTEM_PROMPT
 
 
 def test_chunks_fit_overlap_and_cover_everything() -> None:
@@ -184,7 +186,7 @@ def test_chunks_follow_the_context_of_the_loaded_model(monkeypatch: pytest.Monke
         return budgets
 
     assert count_calls(16384) == [2048]
-    assert len(count_calls(4096)) == 3
+    assert count_calls(4096) == [1024] * len(split_chunks(lines, chunk_chars(4096))) != [1024]
 
 
 def test_truncated_answer_is_retried_in_halves(monkeypatch: pytest.MonkeyPatch) -> None:
