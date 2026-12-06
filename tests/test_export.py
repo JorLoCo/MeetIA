@@ -7,7 +7,7 @@ from meetia.ai.extract import Point
 from meetia.export import MeetingInfo, export_points, export_target, to_html, to_markdown
 
 S = 1_000_000
-INFO = MeetingInfo("Reunión tienda online", date(2026, 11, 2), 828 * S)
+INFO = MeetingInfo("Reunión tienda online", date(2026, 3, 17), 754 * S)
 POINTS = [Point("decisiones", "Usar Stripe como proveedor de pagos.", 121 * S),
           Point("requerimientos", "La web debe verse bien en móviles.", 31 * S),
           Point("requerimientos", "Pagar con tarjeta y transferencia.", 14 * S)]
@@ -17,7 +17,7 @@ def test_markdown_groups_by_category_in_order() -> None:
     assert to_markdown(INFO, POINTS) == (
         "# Reunión tienda online\n"
         "\n"
-        "2026-11-02 · 13:48 · 3 puntos\n"
+        "2026-03-17 · 12:34 · 3 puntos\n"
         "\n"
         "## Requerimientos\n"
         "\n"
@@ -53,7 +53,7 @@ def test_html_has_colored_cards_and_escapes_text() -> None:
     points = [*POINTS, Point("dudas", "¿<script> o & ?", 200 * S)]
     page = to_html(INFO, points)
     assert page.startswith("<!DOCTYPE html>") and '<html lang="es">' in page
-    assert "<h1>Reunión tienda online</h1>" in page and "2026-11-02 · 13:48 · 4 puntos" in page
+    assert "<h1>Reunión tienda online</h1>" in page and "2026-03-17 · 12:34 · 4 puntos" in page
     assert page.index("Requerimientos (2)") < page.index("Decisiones (1)") < page.index("Dudas sin resolver (1)")
     assert '--accent: #2b8a3e; --bg: #ebf8ee' in page  # decisiones, como en la app
     assert '<span class="time">0:14</span><span>Pagar con tarjeta y transferencia.</span>' in page
