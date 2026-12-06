@@ -140,6 +140,35 @@ def test_reopened_meeting_shows_its_saved_points(app, tools: FFmpegTools, beeps:
     window.close()
 
 
+def test_export_points(app, tools: FFmpegTools, beeps: Path, tmp_path: Path,
+                       monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("meetia.ui.main_window.transcribe_file",
+                        lambda *a, **k: transcribe.Transcript("es", "small", (Word("Hola.", 0, 1),)))
+    monkeypatch.setattr("meetia.ui.main_window.extract_points",
+                        lambda *a, **k: [Point("tareas", "Revisar los textos", 65_000_000)])
+    target = tmp_path / "exportado"
+    asked = {}
+
+    def save_dialog(parent, title, suggested, filters):
+        asked["suggested"] = suggested
+        return str(target), "Markdown (*.md)"
+
+    monkeypatch.setattr("meetia.ui.main_window.QFileDialog.getSaveFileName", save_dialog)
+    window = MainWindow(tools)
+    window.open_path(beeps)
+    wait_until(app, lambda: window.transcript is not None)
+    assert not window.export_button.isEnabled()
+    window.start_extraction()
+    wait_until(app, lambda: window.points_found is not None)
+    assert window.export_button.isEnabled()
+    window.export()
+    assert asked["suggested"].endswith("reunión del lunes - puntos.md")
+    text = (tmp_path / "exportado.md").read_text(encoding="utf-8")
+    assert text.startswith("# reunión del lunes\n") and "- [1:05] Revisar los textos" in text
+    assert window.status.text() == "Puntos exportados a exportado.md"
+    window.close()
+
+
 def test_points_view_without_points(app) -> None:
     view = PointsView()
     view.show_points([Point("ideas", "Una idea", 0)])

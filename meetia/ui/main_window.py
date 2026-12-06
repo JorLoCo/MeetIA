@@ -35,6 +35,7 @@ from meetia.media.transcribe import (
     WhisperConfig,
     transcribe_file,
 )
+from meetia.export import EXPORT_FILTERS, export_points, export_target, meeting_info
 from meetia.store import load_points, save_points
 from meetia.ui.cards import PointsView
 from meetia.ui.player import PlayerBar
@@ -95,6 +96,9 @@ class MainWindow(QMainWindow):
         self.extract_button = QPushButton("Extraer puntos")
         self.extract_button.setToolTip("Busca con LM Studio requerimientos, tareas, decisiones…")
         self.extract_button.clicked.connect(self.start_extraction)
+        self.export_button = QPushButton("Exportar…")
+        self.export_button.setToolTip("Guarda los puntos de la reunión en un archivo")
+        self.export_button.clicked.connect(self.export)
         self.language = QComboBox()
         for code, name in LANGUAGES.items():
             self.language.addItem(name, code)
@@ -105,6 +109,7 @@ class MainWindow(QMainWindow):
         top.addWidget(self.language)
         top.addWidget(self.open_button)
         top.addWidget(self.extract_button)
+        top.addWidget(self.export_button)
 
         self.status = QLabel("")
         self.status.setObjectName("status")
@@ -318,6 +323,22 @@ class MainWindow(QMainWindow):
         if start_us is not None:
             self.player.play_from(int(start_us))
 
+    def export(self) -> None:
+        if self.points_found is None or self.transcript is None or self._path is None:
+            return
+        suggested = self._path.with_name(f"{self._path.stem} - puntos.md")
+        name, chosen = QFileDialog.getSaveFileName(self, "Exportar puntos", str(suggested),
+                                                   EXPORT_FILTERS)
+        if not name:
+            return
+        target = export_target(name, chosen)
+        try:
+            export_points(target, meeting_info(self._path, self.transcript), self.points_found)
+        except OSError as exc:
+            QMessageBox.warning(self, "No se pudo exportar", f"No se pudo guardar {target}:\n{exc}")
+            return
+        self.status.setText(f"Puntos exportados a {target.name}")
+
     def cancel(self) -> None:
         if self._job_cancel is not None:
             self._job_cancel.set()
@@ -334,6 +355,7 @@ class MainWindow(QMainWindow):
         self.language.setEnabled(not busy)
         has_text = self.transcript is not None and not self.transcript.is_empty
         self.extract_button.setEnabled(not busy and has_text)
+        self.export_button.setEnabled(not busy and self.points_found is not None)
         self.extract_button.setText("Extraer de nuevo" if self.points_found is not None else "Extraer puntos")
 
     def closeEvent(self, event) -> None:  # noqa: N802
