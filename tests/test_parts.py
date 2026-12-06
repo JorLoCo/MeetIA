@@ -4,7 +4,15 @@ import os
 from datetime import datetime
 from pathlib import Path
 
-from meetia.media.parts import end_time, following_parts, name_time, sort_parts, start_time
+from meetia.media.parts import (
+    end_time,
+    following_parts,
+    meeting_parts,
+    name_time,
+    previous_parts,
+    sort_parts,
+    start_time,
+)
 
 EXTENSIONS = (".mp4", ".mkv")
 
@@ -61,8 +69,20 @@ def test_gap_limit_is_fifteen_minutes(tmp_path: Path) -> None:
     assert following_parts(first, EXTENSIONS) == []
 
 
-def test_earlier_recordings_are_not_suggested(tmp_path: Path) -> None:
+def test_the_whole_meeting_from_any_part(tmp_path: Path) -> None:
     first = obs(tmp_path, "Llamada 2026-03-09 10-00-00.mp4", datetime(2026, 3, 9, 10, 20, 47))
     second = obs(tmp_path, "Llamada 2026-03-09 10-21-00.mp4", datetime(2026, 3, 9, 10, 28, 0))
-    assert following_parts(second, EXTENSIONS) == []
-    assert following_parts(first, EXTENSIONS) == [second]
+    third = obs(tmp_path, "Llamada 2026-03-09 10-28-09.mp4", datetime(2026, 3, 9, 10, 50, 0))
+    # Otra reunión 30 minutos antes de la primera parte: no es de esta.
+    obs(tmp_path, "Llamada 2026-03-09 09-00-00.mp4", datetime(2026, 3, 9, 9, 30))
+    assert following_parts(second, EXTENSIONS) == [third]
+    assert previous_parts(second, EXTENSIONS) == [first]
+    assert previous_parts(third, EXTENSIONS) == [first, second]
+    assert previous_parts(first, EXTENSIONS) == []
+    for part in (first, second, third):
+        assert meeting_parts(part, EXTENSIONS) == [first, second, third]
+
+
+def test_a_lone_recording_is_its_whole_meeting(tmp_path: Path) -> None:
+    alone = obs(tmp_path, "Llamada 2026-03-09 10-00-00.mp4", datetime(2026, 3, 9, 10, 20))
+    assert meeting_parts(alone, EXTENSIONS) == [alone]

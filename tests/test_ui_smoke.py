@@ -559,37 +559,42 @@ def test_dropping_a_meetia_file_among_others_opens_that_meeting(
     window.close()
 
 
+@pytest.mark.parametrize("opened", [0, 1])
 @pytest.mark.parametrize("join", [True, False])
-def test_opening_one_part_suggests_joining_the_next(app, tools: FFmpegTools, two_parts: list[Path],
-                                                    join: bool, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_opening_any_part_suggests_the_whole_meeting(app, tools: FFmpegTools, two_parts: list[Path],
+                                                     destination: Path, opened: int, join: bool,
+                                                     monkeypatch: pytest.MonkeyPatch) -> None:
     first, second = two_parts
     seen = {}
     suggested = {}
 
     def fake(ffmpeg, parts, config, cancel, on_progress, on_status, place):
-        seen["parts"] = parts
+        seen.update(parts=parts, place=place)
         return fake_two_part_transcript()
 
-    def ask_join(self, path, following):
-        suggested.update(path=path, following=following)
+    def ask_join(self, path, whole):
+        suggested.update(path=path, whole=whole)
         return join
 
     monkeypatch.setattr("meetia.ui.main_window.transcribe_file", fake)
     monkeypatch.setattr(MainWindow, "ask_join", ask_join)
     window = MainWindow(tools)
-    window.open_path(first)
+    window.open_path(two_parts[opened])
     wait_until(app, lambda: window.transcript is not None)
-    assert suggested == {"path": first, "following": [second]}
-    assert seen["parts"] == ([first, second] if join else [first])
+    assert suggested == {"path": two_parts[opened], "whole": [first, second]}
+    assert seen["parts"] == ([first, second] if join else [two_parts[opened]])
+    # Unidas, los resultados llevan el nombre de la primera parte aunque se abriera la segunda.
+    expected = first if join else two_parts[opened]
+    assert seen["place"] == MeetingPlace(destination, expected.stem)
     window.close()
 
 
-def test_nothing_to_join_asks_nothing(app, tools: FFmpegTools, two_parts: list[Path],
+def test_nothing_to_join_asks_nothing(app, tools: FFmpegTools, beeps: Path,
                                       monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("meetia.ui.main_window.transcribe_file", fake_two_part_transcript)
     monkeypatch.setattr(MainWindow, "ask_join", lambda *a: pytest.fail("no debía preguntar"))
     window = MainWindow(tools)
-    window.open_path(two_parts[1])  # la última parte: no la sigue ninguna
+    window.open_path(beeps)  # sola en su carpeta
     wait_until(app, lambda: window.transcript is not None)
     window.close()
 
@@ -601,10 +606,14 @@ def test_join_question_buttons_and_text(app, tools: FFmpegTools, two_parts: list
     for label, expected in [("Unirlas", True), ("Solo esta", False)]:
         def click(label=label) -> None:
             box = QApplication.activeModalWidget()
-            texts.append(box.informativeText())
+            texts.append(box.text() + "\n" + box.informativeText())
             (button,) = [b for b in box.buttons() if b.text() == label]
             button.click()
         QTimer.singleShot(0, click)
-        assert window.ask_join(first, [second]) is expected
-    assert texts[0].startswith(f"• {second.name} (empezó 10:21, 13 s después de terminar la anterior)")
+        assert window.ask_join(second, [first, second]) is expected
+    assert texts[0].splitlines()[:3] == [
+        f"«{second.name}» parece ser una parte de una reunión grabada en 2 archivos, "
+        "uno justo después del otro:",
+        f"• {first.name} (empezó 10:00)",
+        f"• {second.name} (empezó 10:21, 13 s después de terminar la anterior)  ← la que abriste"]
     window.close()

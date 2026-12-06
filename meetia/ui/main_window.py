@@ -29,7 +29,7 @@ from PySide6.QtWidgets import (
 from meetia.ai.extract import Point, extract_points
 from meetia.ai.lmstudio import LLMCancelled, LLMConfig, LLMError
 from meetia.core.transcript import Transcript, format_time, group_lines
-from meetia.media.parts import end_time, following_parts, sort_parts, start_time
+from meetia.media.parts import end_time, meeting_parts, sort_parts, start_time
 from meetia.media.tools import FFmpegTools, ToolCancelled
 from meetia.media.transcribe import (
     AUDIO_VIDEO_EXTENSIONS,
@@ -294,27 +294,27 @@ class MainWindow(QMainWindow):
             return
         parts = [path]
         if place is None and path.is_file():
-            following = following_parts(path, AUDIO_VIDEO_EXTENSIONS)
-            if following and self.ask_join(path, following):
-                parts += following
+            whole = meeting_parts(path, AUDIO_VIDEO_EXTENSIONS)
+            if len(whole) > 1 and self.ask_join(path, whole):
+                parts = whole
         self.open_parts(parts, destination, place=place)
 
-    def ask_join(self, path: Path, following: list[Path]) -> bool:
-        """Si unir ``path`` con las grabaciones que la siguen; nunca se unen sin preguntar."""
+    def ask_join(self, path: Path, whole: list[Path]) -> bool:
+        """Si abrir la reunión completa (``whole``, con ``path`` entre sus partes) en lugar de
+        solo ``path``; nunca se unen sin preguntar."""
         box = QMessageBox(self)
         box.setIcon(QMessageBox.Icon.Question)
         box.setWindowTitle("¿Es una reunión partida?")
-        box.setText(f"«{path.name}» parece seguir en "
-                    + ("otra grabación que empezó" if len(following) == 1
-                       else f"otras {len(following)} grabaciones que empezaron")
-                    + " justo después:")
-        previous, lines = path, []
-        for part in following:
-            gap = max(start_time(part) - end_time(previous), timedelta(0))
-            lines.append(f"• {part.name} (empezó {start_time(part):%H:%M}, "
-                         f"{_minutes(gap)} después de terminar la anterior)")
-            previous = part
-        box.setInformativeText("\n".join(lines) + "\n\n¿Abrirlas juntas como una sola reunión?")
+        box.setText(f"«{path.name}» parece ser una parte de una reunión grabada en "
+                    f"{len(whole)} archivos, uno justo después del otro:")
+        lines = []
+        for number, part in enumerate(whole):
+            when = f"empezó {start_time(part):%H:%M}"
+            if number:
+                gap = max(start_time(part) - end_time(whole[number - 1]), timedelta(0))
+                when += f", {_minutes(gap)} después de terminar la anterior"
+            lines.append(f"• {part.name} ({when})" + ("  ← la que abriste" if part == path else ""))
+        box.setInformativeText("\n".join(lines) + "\n\n¿Abrir la reunión completa como una sola?")
         join = box.addButton("Unirlas", QMessageBox.ButtonRole.AcceptRole)
         only = box.addButton("Solo esta", QMessageBox.ButtonRole.RejectRole)
         box.setDefaultButton(join)
