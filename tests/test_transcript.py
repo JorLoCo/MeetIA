@@ -36,3 +36,12 @@ def test_format_time() -> None:
 def test_round_trip() -> None:
     t = Transcript("es", "large-v3-turbo", (w("Hola", 0, 0.5), w("qué", 0.6, 0.8)))
     assert Transcript.from_dict(t.to_dict()) == t
+
+
+def test_parts_round_trip_and_starts() -> None:
+    t = Transcript("es", "small", (Word("hola", 0, 1),), (90_000_000, 60_000_000, 30_000_000))
+    assert Transcript.from_dict(t.to_dict()) == t
+    assert t.part_starts_us == (0, 90_000_000, 150_000_000)
+    # Una transcripción guardada antes de que existieran las partes se sigue leyendo.
+    old = {"language": "es", "model": "small", "words": []}
+    assert Transcript.from_dict(old).part_durations_us == ()

@@ -25,11 +25,22 @@ class Word:
 class Transcript:
     language: str
     model: str
-    words: tuple[Word, ...]  # en orden
+    words: tuple[Word, ...]  # en orden, con tiempos corridos si la grabación tiene varias partes
+    # Duración de cada parte de la grabación, en orden (vacío si no se sabe).
+    part_durations_us: tuple[int, ...] = ()
 
     @property
     def is_empty(self) -> bool:
         return not self.words
+
+    @property
+    def part_starts_us(self) -> tuple[int, ...]:
+        """Dónde empieza cada parte en el tiempo corrido de la reunión."""
+        starts, total = [], 0
+        for duration in self.part_durations_us:
+            starts.append(total)
+            total += duration
+        return tuple(starts)
 
     @property
     def duration_us(self) -> int:
@@ -37,12 +48,14 @@ class Transcript:
 
     def to_dict(self) -> dict:
         return {"language": self.language, "model": self.model,
-                "words": [{"t": w.text, "s": w.start_us, "e": w.end_us} for w in self.words]}
+                "words": [{"t": w.text, "s": w.start_us, "e": w.end_us} for w in self.words],
+                "parts_us": list(self.part_durations_us)}
 
     @classmethod
     def from_dict(cls, data: dict) -> Transcript:
         words = tuple(Word(str(w["t"]), int(w["s"]), int(w["e"])) for w in data["words"])
-        return cls(str(data["language"]), str(data["model"]), words)
+        parts = tuple(int(d) for d in data.get("parts_us", ()))
+        return cls(str(data["language"]), str(data["model"]), words, parts)
 
 
 @dataclass(frozen=True, slots=True)

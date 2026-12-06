@@ -3,6 +3,8 @@
 El audio se extrae con FFmpeg (16 kHz mono, float32). En una GPU NVIDIA se usa
 ``large-v3-turbo``; si la GPU falla (sin CUDA, sin memoria), se repite en CPU
 con ``small``. El modelo se libera al acabar para devolver la VRAM a LM Studio.
+Una grabación partida en varios archivos se transcribe como una sola: el audio de las partes
+se une en memoria (sin crear archivos) y los minutos quedan corridos.
 Con una carpeta de destino, la transcripción se guarda allí como reunión
 (``meetia.store``) y no se repite.
 """
@@ -15,13 +17,13 @@ import os
 import subprocess
 import sys
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
 from meetia.core.transcript import US_PER_SECOND, Transcript, Word
 from meetia.media.tools import ToolCancelled, run_tool
-from meetia.store import MeetingPlace, load_transcript, save_transcript
+from meetia.store import MeetingPlace, as_parts, load_transcript, save_transcript
 
 log = logging.getLogger(__name__)
 
@@ -109,6 +111,27 @@ def decode_audio(ffmpeg: str, path: Path, cancel: threading.Event | None = None)
     return np.frombuffer(output.stdout, dtype=np.float32)
 
 
+def _decode_parts(ffmpeg: str, parts: Sequence[Path], cancel: threading.Event,
+                  on_status: Callable[[str], None]):
+    """El audio de todas las partes, una tras otra, y la duración de cada una."""
+    import numpy as np
+
+    chunks, durations_us = [], []
+    for number, part in enumerate(parts, 1):
+        on_status("Extrayendo audio…" if len(parts) == 1
+                  else f"Extrayendo audio (parte {number} de {len(parts)})…")
+        try:
+            chunk = decode_audio(ffmpeg, part, cancel)
+        except TranscriptionError as exc:
+            if len(parts) == 1:
+                raise
+            raise TranscriptionError(f"{part.name}: {exc}") from exc
+        chunks.append(chunk)
+        durations_us.append(round(len(chunk) * US_PER_SECOND / SAMPLE_RATE))
+    audio = chunks[0] if len(chunks) == 1 else np.concatenate(chunks)
+    return audio, tuple(durations_us)
+
+
 def _run_whisper(audio, model_name: str, device: str, language: str, duration_s: float,
                  cancel: threading.Event, on_progress: Callable[[float], None]) -> tuple[str, list[Word]]:
     os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
@@ -147,20 +170,21 @@ def _run_whisper(audio, model_name: str, device: str, language: str, duration_s:
 
 def transcribe_file(
     ffmpeg: str,
-    path: Path,
+    recording: Path | Sequence[Path],
     config: WhisperConfig,
     cancel: threading.Event,
     on_progress: Callable[[float], None] = lambda _f: None,
     on_status: Callable[[str], None] = lambda _s: None,
     place: MeetingPlace | None = None,
 ) -> Transcript:
-    """Transcribe ``path`` (bloqueante; llamar desde un hilo).
+    """Transcribe la grabación: un archivo o sus partes en orden (bloqueante; llamar desde un hilo).
 
     Con ``place``, primero busca allí la reunión guardada y, si no está, la guarda al acabar.
     """
     if not whisper_available():
         raise TranscriptionError("Falta faster-whisper (usa el entorno de Python de PromptCut)")
     language = config.language or "auto"
+    parts = as_parts(recording)
     devices: list[str] = []
     if config.device in ("auto", "cuda"):
         devices.append("cuda")
@@ -168,12 +192,11 @@ def transcribe_file(
         devices.append("cpu")
     models = {"cuda": config.gpu_model, "cpu": config.cpu_model}
     if place is not None:
-        stored = load_transcript(place, path, [models[d] for d in devices], language)
+        stored = load_transcript(place, parts, [models[d] for d in devices], language)
         if stored is not None:
             return stored
 
-    on_status("Extrayendo audio…")
-    audio = decode_audio(ffmpeg, path, cancel)
+    audio, durations_us = _decode_parts(ffmpeg, parts, cancel, on_status)
     duration_s = len(audio) / SAMPLE_RATE
     last_error: Exception | None = None
     for device in devices:
@@ -194,8 +217,8 @@ def transcribe_file(
             log.warning("Whisper falló en %s: %s", device, exc)
             last_error = exc
             continue
-        transcript = Transcript(language_found, models[device], tuple(words))
+        transcript = Transcript(language_found, models[device], tuple(words), durations_us)
         if place is not None:
-            save_transcript(place, path, transcript, language)
+            save_transcript(place, parts, transcript, language)
         return transcript
     raise TranscriptionError(f"No se pudo transcribir: {last_error or 'no hay dispositivo disponible'}")

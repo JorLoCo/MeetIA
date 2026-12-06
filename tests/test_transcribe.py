@@ -1,6 +1,7 @@
 """Extracción de audio, guardado de transcripciones y elección de dispositivo (sin cargar Whisper)."""
 
 import json
+import shutil
 import threading
 from pathlib import Path
 
@@ -83,3 +84,37 @@ def test_gpu_failure_falls_back_to_cpu(tools: FFmpegTools, beeps: Path, fake_whi
     with pytest.raises(TranscriptionError, match="cublas"):
         transcribe_file(tools.ffmpeg, beeps, WhisperConfig(device="cuda", language="en"),
                         threading.Event())
+
+
+def test_parts_are_transcribed_as_one_meeting(tools: FFmpegTools, beeps: Path, tmp_path: Path,
+                                              fake_whisper, monkeypatch: pytest.MonkeyPatch) -> None:
+    second = tmp_path / "parte 2.wav"
+    shutil.copy(beeps, second)
+    heard: list[float] = []
+    original = transcribe._run_whisper
+
+    def run(audio, *args):
+        heard.append(len(audio) / SAMPLE_RATE)
+        return original(audio, *args)
+
+    monkeypatch.setattr(transcribe, "_run_whisper", run)
+    statuses: list[str] = []
+    place = MeetingPlace.for_recording(tmp_path / "resultados", [beeps, second])
+    result = transcribe_file(tools.ffmpeg, [beeps, second], WhisperConfig(), threading.Event(),
+                             on_status=statuses.append, place=place)
+    assert abs(heard[0] - 6) < 0.1  # una sola pasada de Whisper con el audio de las dos
+    assert [round(d / 1_000_000, 1) for d in result.part_durations_us] == [3.0, 3.0]
+    assert result.part_starts_us == (0, result.part_durations_us[0])
+    assert "Extrayendo audio (parte 2 de 2)…" in statuses
+    # Guardada con sus partes: la segunda vez no se transcribe.
+    again = transcribe_file(tools.ffmpeg, [beeps, second], WhisperConfig(), threading.Event(),
+                            place=place)
+    assert again == result and len(heard) == 1
+    # No se creó ningún audio ni video unido.
+    assert sorted(f.name for f in tmp_path.iterdir() if f.is_file()) == ["parte 2.wav", beeps.name]
+
+
+def test_part_without_audio_names_the_file(tools: FFmpegTools, beeps: Path, silent_video: Path,
+                                           fake_whisper) -> None:
+    with pytest.raises(TranscriptionError, match="sin audio.mp4: El archivo no tiene audio"):
+        transcribe_file(tools.ffmpeg, [beeps, silent_video], WhisperConfig(), threading.Event())
