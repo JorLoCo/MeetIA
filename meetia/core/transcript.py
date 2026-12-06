@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from bisect import bisect_right
 from collections.abc import Sequence
 from dataclasses import dataclass
 
@@ -85,6 +86,14 @@ def group_lines(words: Sequence[Word], gap_us: int = LINE_GAP_US,
     if current:
         close()
     return lines
+
+
+def line_at(lines: Sequence[Line], us: int) -> int | None:
+    """Índice de la frase que se estaba diciendo en ``us``: la última que empezó antes
+    (o la primera, si ``us`` es anterior a todas). None si no hay frases."""
+    if not lines:
+        return None
+    return max(bisect_right([line.start_us for line in lines], us) - 1, 0)
 
 
 def format_time(us: int) -> str:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import html
 import threading
 from datetime import timedelta
 from pathlib import Path
@@ -9,6 +10,7 @@ from pathlib import Path
 from PySide6.QtCore import QObject, Qt, Signal
 from PySide6.QtGui import QDragEnterEvent, QDropEvent, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
+    QAbstractItemView,
     QComboBox,
     QFileDialog,
     QHBoxLayout,
@@ -28,7 +30,7 @@ from PySide6.QtWidgets import (
 
 from meetia.ai.extract import Point, extract_points
 from meetia.ai.lmstudio import LLMCancelled, LLMConfig, LLMError
-from meetia.core.transcript import Transcript, format_time, group_lines
+from meetia.core.transcript import Line, Transcript, format_time, group_lines, line_at
 from meetia.media.parts import end_time, meeting_parts, sort_parts, start_time
 from meetia.media.tools import FFmpegTools, ToolCancelled
 from meetia.media.transcribe import (
@@ -105,6 +107,7 @@ class MainWindow(QMainWindow):
         self.place: MeetingPlace | None = None  # sus archivos en esa carpeta
         self._language = "es"  # con el que se transcribió: parte de la clave de la reunión guardada
         self.transcript: Transcript | None = None
+        self._transcript_lines: list[Line] = []  # las frases que se muestran, en orden
         self.points_found: list[Point] | None = None
         self._cancelled_text = ""
 
@@ -157,7 +160,7 @@ class MainWindow(QMainWindow):
         self.lines.setToolTip("Clic en una frase para escucharla")
         self.lines.itemClicked.connect(self._play_item)
         self.points = PointsView()
-        self.points.play_requested.connect(lambda start_us: self.player.play_from(start_us))
+        self.points.play_requested.connect(self.play_point)
         self.tabs = QTabWidget()
         self.tabs.addTab(self.lines, "Transcripción")
         self.tabs.addTab(self.points, "Puntos")
@@ -345,6 +348,7 @@ class MainWindow(QMainWindow):
         self.place = place
         self.destination = place.folder
         self.transcript = None
+        self._transcript_lines = []
         self.points_found = None
         self.lines.clear()
         self.points.show_points([], NO_POINTS_YET)
@@ -413,6 +417,7 @@ class MainWindow(QMainWindow):
     def show_transcript(self, transcript: Transcript) -> None:
         self.lines.clear()
         lines = group_lines(transcript.words)
+        self._transcript_lines = lines
         for line in lines:
             item = QListWidgetItem(f"{format_time(line.start_us)}    {line.text}")
             item.setData(Qt.ItemDataRole.UserRole, line.start_us)
@@ -476,12 +481,40 @@ class MainWindow(QMainWindow):
 
     def show_points(self, points: list[Point], saved_before: bool = False) -> None:
         self.points.show_points(points, "No se encontraron puntos importantes en la reunión.")
+        for row in self.points.rows:
+            row.setToolTip(self._point_tooltip(row.point.start_us))
         when = " (guardados)" if saved_before else ""
         if points:
             self.status.setText(f"{len(points)} puntos importantes{when} · clic en uno para escucharlo")
         else:
             self.status.setText(f"No se encontraron puntos importantes{when}")
         self.tabs.setCurrentWidget(self.points)
+
+    def play_point(self, start_us: int) -> None:
+        """Clic en un punto: lo reproduce, dice qué se decía en la transcripción en ese minuto
+        y deja marcada esa frase en la pestaña «Transcripción»."""
+        self.player.play_from(start_us)
+        index = line_at(self._transcript_lines, start_us)
+        if index is None:
+            return
+        line = self._transcript_lines[index]
+        item = self.lines.item(index)
+        self.lines.setCurrentItem(item)
+        self.lines.scrollToItem(item, QAbstractItemView.ScrollHint.PositionAtCenter)
+        text = line.text if len(line.text) <= 110 else line.text[:110].rsplit(" ", 1)[0] + "…"
+        self.status.setText(f"Reproduciendo desde {format_time(start_us)} · en la transcripción, "
+                            f"{format_time(line.start_us)}: «{text}»")
+
+    def _point_tooltip(self, start_us: int) -> str:
+        """Lo que se dijo en la transcripción alrededor del minuto del punto."""
+        tip = f"<b>Clic para escuchar desde {format_time(start_us)}</b>"
+        index = line_at(self._transcript_lines, start_us)
+        if index is None:
+            return tip
+        nearby = self._transcript_lines[index:index + 2]
+        said = "<br>".join(f"<b>{format_time(line.start_us)}</b>&nbsp;&nbsp;{html.escape(line.text)}"
+                           for line in nearby)
+        return f"<qt>{tip}<br><br>En la transcripción:<br>{said}</qt>"
 
     def _play_item(self, item: QListWidgetItem) -> None:
         start_us = item.data(Qt.ItemDataRole.UserRole)

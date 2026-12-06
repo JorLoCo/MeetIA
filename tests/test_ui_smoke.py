@@ -183,6 +183,39 @@ def test_extract_points_lists_them_by_category(app, tools: FFmpegTools, beeps: P
     window.close()
 
 
+def test_clicking_a_point_says_where_it_is_in_the_transcript(app, tools: FFmpegTools, beeps: Path,
+                                                            monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("meetia.ui.main_window.transcribe_file",
+                        lambda *a, **k: transcribe.Transcript("es", "small", (
+                            Word("Hola.", 0, 400_000),
+                            Word("Hay", 62_000_000, 62_300_000), Word("que", 62_350_000, 62_500_000),
+                            Word("revisar", 62_550_000, 62_900_000), Word("<los>", 62_950_000, 63_000_000),
+                            Word("textos.", 63_050_000, 63_400_000),
+                            Word("Gracias.", 70_000_000, 70_500_000))))
+    monkeypatch.setattr("meetia.ui.main_window.extract_points",
+                        lambda *a, **k: [Point("tareas", "Revisar los textos", 63_000_000)])
+    window = MainWindow(tools)
+    window.open_path(beeps)
+    wait_until(app, lambda: window.transcript is not None)
+    window.start_extraction()
+    wait_until(app, lambda: window.points_found is not None)
+    played: list[int] = []
+    monkeypatch.setattr(window.player, "play_from", played.append)
+
+    (row,) = window.points.rows
+    tip = row.toolTip()
+    assert "Clic para escuchar desde 1:03" in tip
+    assert "1:02</b>&nbsp;&nbsp;Hay que revisar &lt;los&gt; textos." in tip and "Gracias." in tip
+    assert "Hola." not in tip
+
+    row.clicked.emit(63_000_000)
+    assert played == [63_000_000]
+    assert window.status.text() == ("Reproduciendo desde 1:03 · en la transcripción, 1:02: "
+                                    "«Hay que revisar <los> textos.»")
+    assert window.lines.currentRow() == 1  # la frase queda marcada en «Transcripción»
+    window.close()
+
+
 def test_reopened_meeting_shows_its_saved_points(app, tools: FFmpegTools, beeps: Path,
                                                  monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("meetia.ui.main_window.transcribe_file",

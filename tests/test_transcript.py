@@ -1,4 +1,4 @@
-from meetia.core.transcript import Transcript, Word, format_time, group_lines
+from meetia.core.transcript import Line, Transcript, Word, format_time, group_lines, line_at
 
 S = 1_000_000
 
@@ -45,3 +45,13 @@ def test_parts_round_trip_and_starts() -> None:
     # Una transcripción guardada antes de que existieran las partes se sigue leyendo.
     old = {"language": "es", "model": "small", "words": []}
     assert Transcript.from_dict(old).part_durations_us == ()
+
+
+def test_line_at_a_moment() -> None:
+    lines = [Line(2 * S, 5 * S, "a"), Line(10 * S, 12 * S, "b"), Line(20 * S, 25 * S, "c")]
+    assert line_at(lines, 11 * S) == 1  # dentro de una frase
+    assert line_at(lines, 15 * S) == 1  # en el silencio, la última que empezó
+    assert line_at(lines, 20 * S) == 2  # justo al empezar
+    assert line_at(lines, 0) == 0  # antes de la primera
+    assert line_at(lines, 99 * S) == 2
+    assert line_at([], 5 * S) is None
