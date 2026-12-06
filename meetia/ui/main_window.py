@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QMainWindow,
+    QMenu,
     QMessageBox,
     QProgressBar,
     QPushButton,
@@ -31,7 +32,7 @@ from PySide6.QtWidgets import (
 
 from meetia.ai.extract import CATEGORIES, Point, extract_points
 from meetia.ai.lmstudio import LLMCancelled, LLMConfig, LLMError
-from meetia.core.transcript import Line, Transcript, format_time, group_lines, line_at
+from meetia.core.transcript import Line, Transcript, format_time, group_lines, line_at, replace_line
 from meetia.media.parts import end_time, meeting_parts, sort_parts, start_time
 from meetia.media.tools import FFmpegTools, ToolCancelled
 from meetia.media.transcribe import (
@@ -52,6 +53,7 @@ from meetia.store import (
     load_points,
     meeting_source,
     recycle_files,
+    save_corrected_transcript,
     save_points,
 )
 from meetia.ui.cards import PointsView
@@ -80,6 +82,7 @@ QProgressBar::chunk { background: #4361ee; border-radius: 4px; }
 
 REPLACE, OTHER_NAME, CANCEL = "reemplazar", "otro nombre", "cancelar"
 LABELS = {c.key: c.label for c in CATEGORIES}
+EDIT_LINE = "Corregir la frase…"
 NO_POINTS_YET ="Pulsa «Extraer puntos» para buscar los puntos importantes de la reunión."
 
 
@@ -159,8 +162,10 @@ class MainWindow(QMainWindow):
         hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.lines = QListWidget()
         self.lines.setWordWrap(True)
-        self.lines.setToolTip("Clic en una frase para escucharla")
+        self.lines.setToolTip("Clic en una frase para escucharla, clic derecho para corregirla")
         self.lines.itemClicked.connect(self._play_item)
+        self.lines.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.lines.customContextMenuRequested.connect(self._line_menu)
         self.points = PointsView()
         self.points.play_requested.connect(self.play_point)
         self.points.edit_requested.connect(self.edit_point)
@@ -434,6 +439,39 @@ class MainWindow(QMainWindow):
             parts = f" · {len(self._parts)} partes" if len(self._parts) > 1 else ""
             self.status.setText(f"{len(lines)} frases · {format_time(transcript.duration_us)}{parts} "
                                 f"· {transcript.model}")
+
+    def _line_menu(self, pos) -> None:
+        item = self.lines.itemAt(pos)
+        if item is None:
+            return
+        row = self.lines.row(item)
+        menu = QMenu(self.lines)
+        menu.addAction(EDIT_LINE, lambda: self.edit_line(row))
+        menu.exec(self.lines.viewport().mapToGlobal(pos))
+        menu.deleteLater()
+
+    def edit_line(self, index: int) -> None:
+        """Corrige el texto de una frase y lo guarda en el .meetia y en la transcripción en
+        texto; los puntos ya extraídos se conservan."""
+        if self.transcript is None or not 0 <= index < len(self._transcript_lines):
+            return
+        line = self._transcript_lines[index]
+        text, ok = QInputDialog.getMultiLineText(
+            self, "Corregir la frase", f"Frase de {format_time(line.start_us)}:", line.text)
+        text = " ".join(text.split())
+        if not ok or not text or text == line.text:
+            return
+        self.transcript = replace_line(self.transcript, index, text)
+        scroll = self.lines.verticalScrollBar().value()
+        self.show_transcript(self.transcript)
+        self.lines.setCurrentRow(min(index, self.lines.count() - 1))
+        self.lines.verticalScrollBar().setValue(scroll)
+        for row in self.points.rows:  # lo que dicen al pasar el ratón
+            row.setToolTip(self._point_tooltip(row.point.start_us))
+        self.status.setText("Frase corregida")
+        if self._parts and self.place is not None:
+            if not save_corrected_transcript(self.place, self._parts, self.transcript, self._language):
+                self.status.setText("Frase corregida · no se pudo guardar")
 
     # --- Puntos importantes ---------------------------------------------------------
 

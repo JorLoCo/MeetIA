@@ -1,4 +1,13 @@
-from meetia.core.transcript import Line, Transcript, Word, format_time, group_lines, line_at
+from meetia.core.transcript import (
+    Line,
+    Transcript,
+    Word,
+    format_time,
+    group_lines,
+    line_at,
+    line_spans,
+    replace_line,
+)
 
 S = 1_000_000
 
@@ -55,3 +64,32 @@ def test_line_at_a_moment() -> None:
     assert line_at(lines, 0) == 0  # antes de la primera
     assert line_at(lines, 99 * S) == 2
     assert line_at([], 5 * S) is None
+
+
+def test_correcting_a_line_keeps_the_times_of_the_words_that_stay() -> None:
+    words = (w("Hola.", 0, 0.5),
+             w("Hay", 2, 2.2), w("que", 2.3, 2.4), w("mandar", 2.5, 3), w("el", 3.1, 3.2),
+             w("pre", 3.3, 3.5), w("supuesto.", 3.6, 4),
+             w("Adiós.", 6, 6.5))
+    t = Transcript("es", "small", words, (7 * S,))
+    fixed = replace_line(t, 1, " Hay que  enviar el presupuesto hoy.")
+    assert [l.text for l in group_lines(fixed.words)] == [
+        "Hola.", "Hay que enviar el presupuesto hoy.", "Adiós."]
+    by_text = {word.text: word for word in fixed.words}
+    assert by_text["Hay"] == words[1] and by_text["el"] == words[4] and by_text["Adiós."] == words[7]
+    assert (by_text["enviar"].start_us, by_text["enviar"].end_us) == (2.5 * S, 3 * S)
+    # «pre supuesto.» pasa a «presupuesto hoy.»: se reparten su tiempo.
+    assert by_text["presupuesto"].start_us == 3.3 * S and by_text["hoy."].end_us == 4 * S
+    assert [x.start_us for x in fixed.words] == sorted(x.start_us for x in fixed.words)
+    assert fixed.part_durations_us == t.part_durations_us and fixed.model == "small"
+    # Quitar palabras y añadir al principio y al final.
+    shorter = replace_line(t, 1, "Bueno, hay que mandar el presupuesto. Gracias.")
+    assert [x.text for x in shorter.words[1:-1]] == [
+        "Bueno,", "hay", "que", "mandar", "el", "presupuesto.", "Gracias."]
+    assert shorter.words[3] == words[2]
+
+
+def test_line_spans_match_the_lines() -> None:
+    words = [w("Uno.", 0, 0.2), w("dos", 0.3, 0.4), w("tres", 3, 3.2)]
+    assert line_spans(words) == [(0, 1), (1, 2), (2, 3)]
+    assert line_spans([]) == []

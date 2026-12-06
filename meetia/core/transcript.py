@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import dataclasses
 from bisect import bisect_right
 from collections.abc import Sequence
 from dataclasses import dataclass
+from difflib import SequenceMatcher
 
 US_PER_SECOND = 1_000_000
 
@@ -66,26 +68,57 @@ class Line:
     text: str
 
 
+def line_spans(words: Sequence[Word], gap_us: int = LINE_GAP_US,
+               max_words: int = LINE_MAX_WORDS) -> list[tuple[int, int]]:
+    """Dónde empieza y termina (sin incluir) cada frase en ``words``."""
+    spans: list[tuple[int, int]] = []
+    start = 0
+    for index in range(1, len(words)):
+        previous = words[index - 1]
+        if (words[index].start_us - previous.end_us > gap_us
+                or previous.text.endswith(_SENTENCE_END)
+                or index - start >= max_words):
+            spans.append((start, index))
+            start = index
+    if words:
+        spans.append((start, len(words)))
+    return spans
+
+
 def group_lines(words: Sequence[Word], gap_us: int = LINE_GAP_US,
                 max_words: int = LINE_MAX_WORDS) -> list[Line]:
-    lines: list[Line] = []
-    current: list[Word] = []
+    return [Line(words[start].start_us, words[end - 1].end_us,
+                 " ".join(w.text for w in words[start:end]))
+            for start, end in line_spans(words, gap_us, max_words)]
 
-    def close() -> None:
-        lines.append(Line(current[0].start_us, current[-1].end_us, " ".join(w.text for w in current)))
-        current.clear()
 
-    for word in words:
-        if current:
-            previous = current[-1]
-            if (word.start_us - previous.end_us > gap_us
-                    or previous.text.endswith(_SENTENCE_END)
-                    or len(current) >= max_words):
-                close()
-        current.append(word)
-    if current:
-        close()
-    return lines
+def replace_line(transcript: Transcript, index: int, text: str) -> Transcript:
+    """La transcripción con la frase ``index`` (de ``group_lines``) corregida a ``text``.
+
+    Las palabras que no cambian conservan su tiempo; las nuevas se reparten el tiempo de
+    las que reemplazan (o el hueco donde se insertan)."""
+    start, end = line_spans(transcript.words)[index]
+    old = transcript.words[start:end]
+    new = text.split()
+    result: list[Word] = []
+    matcher = SequenceMatcher(a=[w.text for w in old], b=new, autojunk=False)
+    for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+        if tag == "equal":
+            result.extend(old[i1:i2])
+            continue
+        if j1 == j2:  # palabras quitadas
+            continue
+        if i2 > i1:
+            begin, finish = old[i1].start_us, old[i2 - 1].end_us
+        else:  # insertadas entre dos palabras
+            begin = result[-1].end_us if result else old[0].start_us
+            finish = old[i1].start_us if i1 < len(old) else old[-1].end_us
+        finish = max(finish, begin)
+        step = (finish - begin) / (j2 - j1)
+        result += [Word(word, begin + round(k * step), begin + round((k + 1) * step))
+                   for k, word in enumerate(new[j1:j2])]
+    words = transcript.words[:start] + tuple(result) + transcript.words[end:]
+    return dataclasses.replace(transcript, words=words)
 
 
 def line_at(lines: Sequence[Line], us: int) -> int | None:

@@ -15,6 +15,7 @@ from meetia.store import (
     load_transcript,
     meeting_source,
     recycle_files,
+    save_corrected_transcript,
     save_points,
     save_transcript,
 )
@@ -99,6 +100,15 @@ def test_edited_points_keep_the_model_that_found_them(recording: Path, place: Me
     save_points(place, recording, TRANSCRIPT, "es", POINTS, "otro")  # extraer de nuevo
     data = json.loads(place.meeting_file.read_text(encoding="utf-8"))
     assert data["points_model"] == "otro" and "points_edited" not in data
+
+
+def test_corrected_transcript_keeps_the_points(recording: Path, place: MeetingPlace) -> None:
+    save_points(place, recording, TRANSCRIPT, "es", POINTS, "qwen")
+    fixed = Transcript("es", "large-v3-turbo", (Word("Hola,", 0, 250_000), Word("Ana", 250_000, 500_000)))
+    assert save_corrected_transcript(place, recording, fixed, "es")
+    assert load_transcript(place, recording, ["large-v3-turbo"], "es") == fixed
+    assert load_points(place, recording, "large-v3-turbo", "es") == POINTS
+    assert "0:00    Hola, Ana" in place.transcript_file.read_text(encoding="utf-8")
 
 
 def test_no_points_found_is_remembered(recording: Path, folder: Path, place: MeetingPlace) -> None:

@@ -193,6 +193,19 @@ def save_transcript(place: MeetingPlace, parts: Recording, transcript: Transcrip
     return _write_text(place.transcript_file, text) and saved
 
 
+def save_corrected_transcript(place: MeetingPlace, parts: Recording, transcript: Transcript,
+                              language: str) -> bool:
+    """Guarda la transcripción corregida a mano sin perder los puntos ya extraídos."""
+    data = _matching(place, parts, [transcript.model], language)
+    if data is None:
+        return save_transcript(place, parts, transcript, language)
+    data.update(transcript.to_dict())
+    data["transcript_edited"] = datetime.now().isoformat(timespec="seconds")
+    saved = _write(place.meeting_file, data)
+    text = transcript_text(meeting_info(as_parts(parts)[0], transcript), transcript)
+    return _write_text(place.transcript_file, text) and saved
+
+
 def load_points(place: MeetingPlace, parts: Recording, model: str, language: str) -> list[Point] | None:
     """Los puntos guardados, o None si todavía no se extrajeron."""
     data = _matching(place, parts, [model], language)

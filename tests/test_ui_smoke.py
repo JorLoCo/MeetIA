@@ -17,7 +17,7 @@ from meetia.core.transcript import Word
 from meetia.media import transcribe
 from meetia.media.tools import FFmpegTools, ToolCancelled
 from meetia.recycle import RecycleError
-from meetia.store import MeetingPlace, save_transcript
+from meetia.store import MeetingPlace, load_points, load_transcript, save_transcript
 from meetia.ui.cards import DELETE, EDIT_TEXT, MOVE_TO, PointsView
 from meetia.ui.main_window import CANCEL, OTHER_NAME, REPLACE, MainWindow
 from meetia.ui.player import PlayerBar
@@ -277,6 +277,45 @@ def test_points_can_be_corrected_moved_and_deleted(app, tools: FFmpegTools, beep
     wait_until(app, lambda: window.points_found is not None)
     assert [p.text for p in window.points_found] == ["Enviar el presupuesto final", "Pagos con tarjeta"]
     window.close()
+
+
+def test_a_line_of_the_transcript_can_be_corrected(app, tools: FFmpegTools, beeps: Path,
+                                                  destination: Path,
+                                                  monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("meetia.ui.main_window.transcribe_file",
+                        lambda *a, **k: transcribe.Transcript("es", "small", (
+                            Word("Hola.", 0, 400_000), Word("Hay", 2_000_000, 2_300_000),
+                            Word("que", 2_350_000, 2_500_000), Word("ver", 2_550_000, 2_900_000),
+                            Word("lo.", 2_950_000, 3_000_000))))
+    monkeypatch.setattr("meetia.ui.main_window.extract_points",
+                        lambda *a, **k: [Point("tareas", "Revisarlo", 2_000_000)])
+    window = MainWindow(tools)
+    window.open_path(beeps)
+    wait_until(app, lambda: window.transcript is not None)
+    window.start_extraction()
+    wait_until(app, lambda: window.points_found is not None)
+    asked = []
+
+    def dialog(parent, title, label, text):
+        asked.append((label, text))
+        return "Hay que  revisarlo.\n", True
+
+    monkeypatch.setattr("meetia.ui.main_window.QInputDialog.getMultiLineText", dialog)
+    window.edit_line(1)
+    assert asked == [("Frase de 0:02:", "Hay que ver lo.")]
+    assert [window.lines.item(i).text() for i in range(window.lines.count())] == [
+        "0:00    Hola.", "0:02    Hay que revisarlo."]
+    assert window.lines.currentRow() == 1 and window.status.text() == "Frase corregida"
+    assert "Hay que revisarlo." in window.points.rows[0].toolTip()
+    text_file = destination / "reunión del lunes - transcripción.txt"
+    assert "0:02    Hay que revisarlo." in text_file.read_text(encoding="utf-8")
+    window.close()
+
+    # En el .meetia quedan la frase corregida y los puntos.
+    place = MeetingPlace.for_recording(destination, beeps)
+    saved = load_transcript(place, beeps, ["small"], "es")
+    assert saved == window.transcript
+    assert [p.text for p in load_points(place, beeps, "small", "es")] == ["Revisarlo"]
 
 
 def test_reopened_meeting_shows_its_saved_points(app, tools: FFmpegTools, beeps: Path,
