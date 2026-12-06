@@ -41,7 +41,7 @@ from meetia.media.transcribe import (
     transcribe_file,
 )
 from meetia.export import EXPORT_FILTERS, export_points, export_target, meeting_info
-from meetia.settings import last_destination, remember_destination
+from meetia.settings import glossary, last_destination, remember_destination, save_glossary
 from meetia.store import (
     MEETING_SUFFIX,
     MeetingPlace,
@@ -55,6 +55,7 @@ from meetia.store import (
 )
 from meetia.ui.cards import PointsView
 from meetia.ui.player import PlayerBar
+from meetia.ui.settings_dialog import SettingsDialog
 from meetia.ui.tasks import BackgroundTasks
 
 STYLE = """
@@ -126,6 +127,9 @@ class MainWindow(QMainWindow):
         self.export_button = QPushButton("Exportar…")
         self.export_button.setToolTip("Guarda los puntos de la reunión en un archivo")
         self.export_button.clicked.connect(self.export)
+        self.settings_button = QPushButton("Ajustes…")
+        self.settings_button.setToolTip("Glosario de nombres propios para Whisper y LM Studio")
+        self.settings_button.clicked.connect(self.open_settings)
         self.language = QComboBox()
         for code, name in LANGUAGES.items():
             self.language.addItem(name, code)
@@ -137,6 +141,7 @@ class MainWindow(QMainWindow):
         top.addWidget(self.open_button)
         top.addWidget(self.extract_button)
         top.addWidget(self.export_button)
+        top.addWidget(self.settings_button)
 
         self.status = QLabel("")
         self.status.setObjectName("status")
@@ -368,7 +373,7 @@ class MainWindow(QMainWindow):
         cancel = threading.Event()
         self._job_cancel = cancel
         self._cancelled_text = "Transcripción cancelada"
-        config = WhisperConfig.from_env(self.language.currentData())
+        config = WhisperConfig.from_env(self.language.currentData(), glossary())
         self._language = config.language or "auto"
         ffmpeg = self._tools.ffmpeg
         place = self.place
@@ -443,6 +448,7 @@ class MainWindow(QMainWindow):
         self._cancelled_text = "Extracción cancelada"
         lines = group_lines(self.transcript.words)
         config = LLMConfig.from_env()
+        names = glossary()
         signals = self._signals
         self.progress.setValue(0)
         self.status.setText("Conectando con LM Studio…")
@@ -451,7 +457,7 @@ class MainWindow(QMainWindow):
         def work(_app_cancel: threading.Event) -> list[Point]:
             # Al cerrar la ventana se activa ``cancel`` (closeEvent).
             return extract_points(lines, config, cancel, on_progress=signals.progress.emit,
-                                  on_status=signals.status.emit)
+                                  on_status=signals.status.emit, glossary=names)
 
         self._tasks.submit(work,
                            lambda result: self._extracted(job_id, result, config.model),
@@ -546,6 +552,12 @@ class MainWindow(QMainWindow):
         if self.cancel_button.isEnabled():
             self.status.setText(self._cancelled_text)
         self._set_busy(False)
+
+    def open_settings(self) -> None:
+        dialog = SettingsDialog(glossary(), self)
+        if dialog.exec() == SettingsDialog.DialogCode.Accepted:
+            saved = save_glossary(dialog.terms)
+            self.status.setText(f"Glosario guardado ({len(saved)} nombres)")
 
     def _set_busy(self, busy: bool) -> None:
         self.progress.setVisible(busy)
