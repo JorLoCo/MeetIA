@@ -4,13 +4,16 @@ import time
 from pathlib import Path
 
 import pytest
-from PySide6.QtWidgets import QApplication
+from PySide6.QtCore import Qt
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication, QLabel
 
 from meetia.ai.extract import Point
 from meetia.ai.lmstudio import LLMCancelled, LLMError
 from meetia.core.transcript import Word
 from meetia.media import transcribe
 from meetia.media.tools import FFmpegTools, ToolCancelled
+from meetia.ui.cards import PointsView
 from meetia.ui.main_window import MainWindow
 
 
@@ -92,13 +95,41 @@ def test_extract_points_lists_them_by_category(app, tools: FFmpegTools, beeps: P
     window.start_extraction()
     assert not window.extract_button.isEnabled()
     wait_until(app, lambda: window.points_found is not None)
-    texts = [window.points.item(i).text() for i in range(window.points.count())]
-    assert texts == ["Decisiones (1)", "0:00    Se entrega el viernes",
-                     "Tareas (2)", "0:00    Preparar la entrega", "1:05    Revisar los textos"]
+    assert [card.title.text() for card in window.points.cards] == ["Decisiones (1)", "Tareas (2)"]
+    assert [(r.time_label.text(), r.text_label.text()) for r in window.points.rows] == [
+        ("0:00", "Se entrega el viernes"), ("0:00", "Preparar la entrega"),
+        ("1:05", "Revisar los textos")]
     assert [l.text for l in seen["lines"]] == ["Hay que entregarlo."]
     assert window.tabs.currentWidget() is window.points
-    assert window.status.text() == "3 puntos importantes" and window.extract_button.isEnabled()
+    assert window.status.text().startswith("3 puntos importantes")
+    assert window.extract_button.isEnabled()
+
+    played: list[int] = []
+    monkeypatch.setattr(window.player, "play_from", played.append)
+    window.show()
+    app.processEvents()
+    QTest.mouseClick(window.points.rows[2], Qt.MouseButton.LeftButton)
+    assert played == [65_000_000]
     window.close()
+
+
+def test_points_view_without_points(app) -> None:
+    view = PointsView()
+    view.show_points([Point("ideas", "Una idea", 0)])
+    assert len(view.cards) == 1
+    view.show_points([], "Nada por aquí")
+    assert view.cards == [] and view.rows == []
+    assert view.widget().findChild(QLabel).text() == "Nada por aquí"
+
+
+def test_long_meeting_times_survive_the_click_signal(app) -> None:
+    view = PointsView()
+    three_hours = 3 * 3600 * 1_000_000
+    view.show_points([Point("tareas", "Cerrar la reunión", three_hours)])
+    received: list[int] = []
+    view.play_requested.connect(received.append)
+    view.rows[0].clicked.emit(three_hours)
+    assert received == [three_hours]
 
 
 def test_extraction_error_and_cancel(app, tools: FFmpegTools, beeps: Path,

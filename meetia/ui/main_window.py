@@ -24,7 +24,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from meetia.ai.extract import CATEGORIES, Point, extract_points
+from meetia.ai.extract import Point, extract_points
 from meetia.ai.lmstudio import LLMCancelled, LLMConfig, LLMError
 from meetia.core.transcript import Transcript, format_time, group_lines
 from meetia.media.tools import FFmpegTools, ToolCancelled
@@ -35,6 +35,7 @@ from meetia.media.transcribe import (
     WhisperConfig,
     transcribe_file,
 )
+from meetia.ui.cards import PointsView
 from meetia.ui.player import PlayerBar
 from meetia.ui.tasks import BackgroundTasks
 
@@ -54,6 +55,9 @@ QListWidget::item:selected { background: #e7ecff; color: #2b2d42; }
 QProgressBar { border: none; background: #e4e7f2; border-radius: 4px; height: 8px; }
 QProgressBar::chunk { background: #4361ee; border-radius: 4px; }
 """
+
+
+NO_POINTS_YET = "Pulsa «Extraer puntos» para buscar los puntos importantes de la reunión."
 
 
 class _Progress(QObject):
@@ -119,9 +123,8 @@ class MainWindow(QMainWindow):
         self.lines.setWordWrap(True)
         self.lines.setToolTip("Clic en una frase para escucharla")
         self.lines.itemClicked.connect(self._play_item)
-        self.points = QListWidget()
-        self.points.setWordWrap(True)
-        self.points.itemClicked.connect(self._play_item)
+        self.points = PointsView()
+        self.points.play_requested.connect(lambda start_us: self.player.play_from(start_us))
         self.tabs = QTabWidget()
         self.tabs.addTab(self.lines, "Transcripción")
         self.tabs.addTab(self.points, "Puntos")
@@ -175,7 +178,7 @@ class MainWindow(QMainWindow):
         self.transcript = None
         self.points_found = None
         self.lines.clear()
-        self.points.clear()
+        self.points.show_points([], NO_POINTS_YET)
         self.tabs.setCurrentWidget(self.lines)
         self.stack.setCurrentIndex(0)
         self.setWindowTitle(f"MeetIA — {path.name}")
@@ -289,27 +292,10 @@ class MainWindow(QMainWindow):
         QMessageBox.warning(self, "No se pudieron extraer los puntos", message)
 
     def show_points(self, points: list[Point]) -> None:
-        self.points.clear()
-        for category in CATEGORIES:
-            items = [p for p in points if p.category == category.key]
-            if not items:
-                continue
-            header = QListWidgetItem(f"{category.label} ({len(items)})")
-            font = header.font()
-            font.setBold(True)
-            header.setFont(font)
-            header.setFlags(Qt.ItemFlag.ItemIsEnabled)
-            self.points.addItem(header)
-            for point in items:
-                item = QListWidgetItem(f"{format_time(point.start_us)}    {point.text}")
-                item.setData(Qt.ItemDataRole.UserRole, point.start_us)
-                self.points.addItem(item)
+        self.points.show_points(points, "No se encontraron puntos importantes en la reunión.")
         if points:
-            self.status.setText(f"{len(points)} puntos importantes")
+            self.status.setText(f"{len(points)} puntos importantes · clic en uno para escucharlo")
         else:
-            empty = QListWidgetItem("No se encontraron puntos importantes en la reunión.")
-            empty.setFlags(Qt.ItemFlag.ItemIsEnabled)
-            self.points.addItem(empty)
             self.status.setText("No se encontraron puntos importantes")
         self.tabs.setCurrentWidget(self.points)
 
