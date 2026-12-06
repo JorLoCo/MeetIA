@@ -19,14 +19,6 @@ def tools() -> FFmpegTools:
 
 
 @pytest.fixture(autouse=True)
-def data_dir(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
-    """Nunca se escribe en Documentos\\MeetIA durante las pruebas."""
-    folder = tmp_path / "datos"
-    monkeypatch.setenv("MEETIA_DATA", str(folder))
-    return folder
-
-
-@pytest.fixture(autouse=True)
 def settings_file(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
     """Las preferencias van a un .ini temporal, nunca al registro de Windows."""
     ini = tmp_path / "preferencias.ini"

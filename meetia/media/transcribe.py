@@ -3,7 +3,8 @@
 El audio se extrae con FFmpeg (16 kHz mono, float32). En una GPU NVIDIA se usa
 ``large-v3-turbo``; si la GPU falla (sin CUDA, sin memoria), se repite en CPU
 con ``small``. El modelo se libera al acabar para devolver la VRAM a LM Studio.
-Cada transcripción se guarda como reunión (``meetia.store``) y no se repite.
+Con una carpeta de destino, la transcripción se guarda allí como reunión
+(``meetia.store``) y no se repite.
 """
 
 from __future__ import annotations
@@ -151,8 +152,12 @@ def transcribe_file(
     cancel: threading.Event,
     on_progress: Callable[[float], None] = lambda _f: None,
     on_status: Callable[[str], None] = lambda _s: None,
+    folder: Path | None = None,
 ) -> Transcript:
-    """Transcribe ``path`` (bloqueante; llamar desde un hilo)."""
+    """Transcribe ``path`` (bloqueante; llamar desde un hilo).
+
+    Con ``folder``, primero busca allí la reunión guardada y, si no está, la guarda al acabar.
+    """
     if not whisper_available():
         raise TranscriptionError("Falta faster-whisper (usa el entorno de Python de PromptCut)")
     language = config.language or "auto"
@@ -162,9 +167,10 @@ def transcribe_file(
     if config.device in ("auto", "cpu"):
         devices.append("cpu")
     models = {"cuda": config.gpu_model, "cpu": config.cpu_model}
-    stored = load_transcript(path, [models[d] for d in devices], language)
-    if stored is not None:
-        return stored
+    if folder is not None:
+        stored = load_transcript(folder, path, [models[d] for d in devices], language)
+        if stored is not None:
+            return stored
 
     on_status("Extrayendo audio…")
     audio = decode_audio(ffmpeg, path, cancel)
@@ -189,6 +195,7 @@ def transcribe_file(
             last_error = exc
             continue
         transcript = Transcript(language_found, models[device], tuple(words))
-        save_transcript(path, transcript, language)
+        if folder is not None:
+            save_transcript(folder, path, transcript, language)
         return transcript
     raise TranscriptionError(f"No se pudo transcribir: {last_error or 'no hay dispositivo disponible'}")

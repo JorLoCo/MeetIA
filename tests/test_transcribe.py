@@ -48,20 +48,30 @@ def fake_whisper(monkeypatch: pytest.MonkeyPatch):
     return calls, state
 
 
-def test_transcript_is_stored_with_recording_name(tools: FFmpegTools, beeps: Path, fake_whisper,
-                                                  data_dir: Path) -> None:
+def test_transcript_is_stored_in_the_destination_folder(tools: FFmpegTools, beeps: Path,
+                                                       fake_whisper, tmp_path: Path) -> None:
     calls, _ = fake_whisper
-    first = transcribe_file(tools.ffmpeg, beeps, WhisperConfig(), threading.Event())
+    folder = tmp_path / "resultados"
+    first = transcribe_file(tools.ffmpeg, beeps, WhisperConfig(), threading.Event(), folder=folder)
     assert first.words == (Word("hola", 1_000_000, 1_400_000),) and first.model == "large-v3-turbo"
-    (stored,) = (data_dir / "reuniones").glob("*.json")
-    assert stored.name.startswith("reunión del lunes-")
+    stored = folder / "reunión del lunes.meetia"
     assert json.loads(stored.read_text(encoding="utf-8"))["source"] == str(beeps.resolve())
     # La segunda vez se lee de disco, sin Whisper.
-    assert transcribe_file(tools.ffmpeg, beeps, WhisperConfig(), threading.Event()) == first
+    assert transcribe_file(tools.ffmpeg, beeps, WhisperConfig(), threading.Event(),
+                           folder=folder) == first
     assert calls == ["cuda:large-v3-turbo:es"]
     # Otro idioma es otra transcripción.
-    transcribe_file(tools.ffmpeg, beeps, WhisperConfig(language="auto"), threading.Event())
+    transcribe_file(tools.ffmpeg, beeps, WhisperConfig(language="auto"), threading.Event(),
+                    folder=folder)
     assert calls[-1] == "cuda:large-v3-turbo:auto"
+
+
+def test_without_folder_nothing_is_stored(tools: FFmpegTools, beeps: Path, fake_whisper) -> None:
+    calls, _ = fake_whisper
+    transcribe_file(tools.ffmpeg, beeps, WhisperConfig(), threading.Event())
+    transcribe_file(tools.ffmpeg, beeps, WhisperConfig(), threading.Event())
+    assert len(calls) == 2
+    assert sorted(f.name for f in beeps.parent.iterdir()) == [beeps.name]
 
 
 def test_gpu_failure_falls_back_to_cpu(tools: FFmpegTools, beeps: Path, fake_whisper) -> None:

@@ -50,7 +50,7 @@ def wait_until(app, condition, timeout=10.0) -> None:
 
 def test_open_transcribes_and_lists_lines(app, tools: FFmpegTools, beeps: Path,
                                           monkeypatch: pytest.MonkeyPatch) -> None:
-    def fake(ffmpeg, path, config, cancel, on_progress, on_status):
+    def fake(ffmpeg, path, config, cancel, on_progress, on_status, folder):
         on_status("Transcribiendo…")
         on_progress(0.5)
         return transcribe.Transcript("es", "large-v3-turbo", (
@@ -262,7 +262,7 @@ def test_extraction_error_and_cancel(app, tools: FFmpegTools, beeps: Path,
 
 
 def test_cancel(app, tools: FFmpegTools, beeps: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    def slow(ffmpeg, path, config, cancel, on_progress, on_status):
+    def slow(ffmpeg, path, config, cancel, on_progress, on_status, folder):
         while not cancel.is_set():
             time.sleep(0.01)
         raise ToolCancelled("cancelada")

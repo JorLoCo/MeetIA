@@ -225,6 +225,7 @@ class MainWindow(QMainWindow):
         config = WhisperConfig.from_env(self.language.currentData())
         self._language = config.language or "auto"
         ffmpeg = self._tools.ffmpeg
+        folder = self.destination
         signals = self._signals
         self.progress.setValue(0)
         self.status.setText("Preparando…")
@@ -237,7 +238,7 @@ class MainWindow(QMainWindow):
             check()
             return transcribe_file(ffmpeg, path, config, cancel,
                                    on_progress=lambda f: (check(), signals.progress.emit(f)),
-                                   on_status=signals.status.emit)
+                                   on_status=signals.status.emit, folder=folder)
 
         self._tasks.submit(work,
                            lambda result: self._transcribed(job_id, result),
@@ -248,8 +249,8 @@ class MainWindow(QMainWindow):
             return
         self.transcript = transcript
         self.show_transcript(transcript)
-        if self._path is not None and not transcript.is_empty:
-            saved = load_points(self._path, transcript.model, self._language)
+        if self._path is not None and self.destination is not None and not transcript.is_empty:
+            saved = load_points(self.destination, self._path, transcript.model, self._language)
             if saved is not None:
                 self.points_found = saved
                 self.show_points(saved, saved_before=True)
@@ -313,8 +314,9 @@ class MainWindow(QMainWindow):
         self.points_found = points
         self._set_busy(False)
         self.show_points(points)
-        if self._path is not None and self.transcript is not None:
-            if not save_points(self._path, self.transcript, self._language, points, llm_model):
+        if self._path is not None and self.destination is not None and self.transcript is not None:
+            if not save_points(self.destination, self._path, self.transcript, self._language,
+                               points, llm_model):
                 self.status.setText(self.status.text() + " · no se pudieron guardar")
 
     def _extraction_failed(self, job_id: int, exc: Exception) -> None:
