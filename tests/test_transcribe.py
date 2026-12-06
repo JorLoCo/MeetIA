@@ -56,7 +56,7 @@ def test_transcript_is_stored_in_the_destination_folder(tools: FFmpegTools, beep
     first = transcribe_file(tools.ffmpeg, beeps, WhisperConfig(), threading.Event(), place=place)
     assert first.words == (Word("hola", 1_000_000, 1_400_000),) and first.model == "large-v3-turbo"
     stored = tmp_path / "resultados" / "reunión del lunes.meetia"
-    assert json.loads(stored.read_text(encoding="utf-8"))["source"] == str(beeps.resolve())
+    assert json.loads(stored.read_text(encoding="utf-8"))["sources"] == [str(beeps.resolve())]
     # La segunda vez se lee de disco, sin Whisper.
     assert transcribe_file(tools.ffmpeg, beeps, WhisperConfig(), threading.Event(),
                            place=place) == first

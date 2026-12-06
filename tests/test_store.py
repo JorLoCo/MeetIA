@@ -13,6 +13,7 @@ from meetia.store import (
     is_taken,
     load_points,
     load_transcript,
+    meeting_source,
     recycle_files,
     save_points,
     save_transcript,
@@ -52,7 +53,7 @@ def test_meeting_is_saved_in_the_destination_folder(recording: Path, folder: Pat
         "reunión del lunes - puntos.html", "reunión del lunes - puntos.md",
         "reunión del lunes - transcripción.txt", "reunión del lunes.meetia"]
     data = json.loads(place.meeting_file.read_text(encoding="utf-8"))
-    assert data["points_model"] == "qwen2.5-7b-instruct" and data["source"] == str(recording.resolve())
+    assert data["points_model"] == "qwen2.5-7b-instruct" and data["sources"] == [str(recording.resolve())]
     # La grabación sigue donde estaba, sin copias.
     assert [f.name for f in recording.parent.iterdir()] == [recording.name]
 
@@ -166,3 +167,19 @@ def test_leftover_files_without_meetia_count_as_taken(recording: Path, folder: P
     folder.mkdir()
     place.transcript_file.write_text("de otra reunión", encoding="utf-8")
     assert is_taken(place, recording)
+
+
+def test_meeting_recorded_in_several_parts(recording: Path, folder: Path, tmp_path: Path) -> None:
+    second = recording.with_name("reunión del lunes (parte 2).mp4")
+    second.write_bytes(b"segunda parte")
+    parts = [recording, second]
+    place = MeetingPlace.for_recording(folder, parts)
+    assert place.name == "reunión del lunes"  # el nombre de la primera parte
+    save_points(place, parts, TRANSCRIPT, "es", POINTS, "m")
+    assert load_points(place, parts, "large-v3-turbo", "es") == POINTS
+    assert meeting_source(place.meeting_file) == ([recording.resolve(), second.resolve()], "es")
+    # Solo la primera parte, u otra segunda parte, es otra grabación.
+    assert load_points(place, [recording], "large-v3-turbo", "es") is None
+    assert is_taken(place, recording) and not is_taken(place, parts)
+    second.write_bytes(b"segunda parte cambiada")
+    assert load_transcript(place, parts, ["large-v3-turbo"], "es") is None

@@ -247,11 +247,14 @@ class MainWindow(QMainWindow):
         if source is None:
             QMessageBox.warning(self, "No se pudo abrir", f"No es una reunión de MeetIA válida:\n{file}")
             return
-        recording, language = source
-        if not recording.is_file():
+        parts, language = source
+        missing = [p for p in parts if not p.is_file()]
+        if missing:
             QMessageBox.warning(self, "No se encontró la grabación",
-                                f"La reunión es de esta grabación, que ya no está ahí:\n{recording}")
+                                "La reunión es de esta grabación, que ya no está ahí:\n"
+                                + "\n".join(str(p) for p in missing))
             return
+        recording = parts[0]
         index = self.language.findData(language)
         if index >= 0:
             self.language.setCurrentIndex(index)
