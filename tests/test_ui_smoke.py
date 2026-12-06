@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QDialog, QLabel
+from PySide6.QtWidgets import QApplication, QLabel
 
 from meetia.ai.extract import Point
 from meetia.ai.lmstudio import LLMCancelled, LLMError
@@ -17,7 +17,6 @@ from meetia.core.transcript import Word
 from meetia.media import transcribe
 from meetia.media.tools import FFmpegTools, ToolCancelled
 from meetia.recycle import RecycleError
-from meetia.settings import glossary
 from meetia.store import MeetingPlace, save_transcript
 from meetia.ui.cards import PointsView
 from meetia.ui.main_window import CANCEL, OTHER_NAME, REPLACE, MainWindow
@@ -72,45 +71,6 @@ def test_open_transcribes_and_lists_lines(app, tools: FFmpegTools, beeps: Path,
     assert texts == ["0:00    Hola.", "0:02    Necesitamos el reporte"]
     assert "2 frases" in window.status.text() and not window.cancel_button.isEnabled()
     window.close()
-
-
-def test_glossary_from_settings_reaches_whisper_and_the_model(
-        app, tools: FFmpegTools, beeps: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    def accept(dialog) -> QDialog.DialogCode:
-        assert dialog.editor.toPlainText() == ""
-        dialog.editor.setPlainText(" Zorzal  Logística \n\nPirámide Azul\nzorzal logística")
-        return QDialog.DialogCode.Accepted
-
-    monkeypatch.setattr("meetia.ui.main_window.SettingsDialog.exec", accept)
-    seen = {}
-
-    def fake_transcribe(ffmpeg, path, config, *args, **kwargs):
-        seen["whisper"] = config.glossary
-        return transcribe.Transcript("es", "small", (Word("Hola.", 0, 1),))
-
-    def fake_extract(lines, config, cancel, glossary, **kwargs):
-        seen["model"] = glossary
-        return []
-
-    monkeypatch.setattr("meetia.ui.main_window.transcribe_file", fake_transcribe)
-    monkeypatch.setattr("meetia.ui.main_window.extract_points",
-                        lambda lines, config, cancel, **k: fake_extract(lines, config, cancel, **k))
-    window = MainWindow(tools)
-    window.open_settings()
-    assert glossary() == ["Zorzal Logística", "Pirámide Azul"]
-    assert window.status.text() == "Glosario guardado (2 nombres)"
-    window.open_path(beeps)
-    wait_until(app, lambda: window.transcript is not None)
-    window.start_extraction()
-    wait_until(app, lambda: window.points_found is not None)
-    assert seen == {"whisper": ("Zorzal Logística", "Pirámide Azul"),
-                    "model": ["Zorzal Logística", "Pirámide Azul"]}
-    window.close()
-
-    monkeypatch.setattr("meetia.ui.main_window.SettingsDialog.exec",
-                        lambda dialog: QDialog.DialogCode.Rejected)
-    MainWindow(tools).open_settings()
-    assert glossary() == ["Zorzal Logística", "Pirámide Azul"]  # cancelar no cambia nada
 
 
 def test_opening_asks_for_the_destination_and_remembers_it(
@@ -189,9 +149,8 @@ def test_extract_points_lists_them_by_category(app, tools: FFmpegTools, beeps: P
                             Word("entregarlo.", 550_000, 900_000))))
     seen = {}
 
-    def fake(lines, config, cancel, on_progress, on_status, glossary):
+    def fake(lines, config, cancel, on_progress, on_status):
         seen["lines"] = lines
-        seen["glossary"] = glossary
         on_status("Buscando puntos importantes (parte 1 de 1)…")
         return [Point("decisiones", "Se entrega el viernes", 0),
                 Point("tareas", "Preparar la entrega", 0),

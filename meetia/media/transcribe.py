@@ -45,22 +45,15 @@ class WhisperConfig:
     gpu_model: str = "large-v3-turbo"
     cpu_model: str = "small"
     language: str = "es"  # clave de LANGUAGES o código ISO de Whisper
-    glossary: tuple[str, ...] = ()  # nombres propios que debe reconocer
 
     @classmethod
-    def from_env(cls, language: str = "es", glossary: Sequence[str] = ()) -> WhisperConfig:
+    def from_env(cls, language: str = "es") -> WhisperConfig:
         return cls(
             device=os.environ.get("MEETIA_WHISPER_DEVICE", "auto"),
             gpu_model=os.environ.get("MEETIA_WHISPER_GPU_MODEL", "large-v3-turbo"),
             cpu_model=os.environ.get("MEETIA_WHISPER_CPU_MODEL", "small"),
             language=language,
-            glossary=tuple(glossary),
         )
-
-
-def hotwords(glossary: Sequence[str]) -> str | None:
-    """Los nombres del glosario como pista para Whisper, que la usa en cada trozo de audio."""
-    return ", ".join(glossary) or None
 
 
 def whisper_available() -> bool:
@@ -140,8 +133,7 @@ def _decode_parts(ffmpeg: str, parts: Sequence[Path], cancel: threading.Event,
 
 
 def _run_whisper(audio, model_name: str, device: str, language: str, duration_s: float,
-                 cancel: threading.Event, on_progress: Callable[[float], None],
-                 glossary: Sequence[str]) -> tuple[str, list[Word]]:
+                 cancel: threading.Event, on_progress: Callable[[float], None]) -> tuple[str, list[Word]]:
     os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
     from faster_whisper import WhisperModel
 
@@ -159,7 +151,6 @@ def _run_whisper(audio, model_name: str, device: str, language: str, duration_s:
             # Whisper inventa sobre silencios largos ("gracias, gracias...").
             vad_filter=True,
             condition_on_previous_text=False,
-            hotwords=hotwords(glossary),
         )
         words: list[Word] = []
         for segment in segments:
@@ -217,7 +208,7 @@ def transcribe_file(
         try:
             on_progress(0.0)
             language_found, words = _run_whisper(audio, models[device], device, language,
-                                                 duration_s, cancel, on_progress, config.glossary)
+                                                 duration_s, cancel, on_progress)
         except ToolCancelled:
             raise
         except Exception as exc:  # noqa: BLE001

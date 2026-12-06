@@ -159,18 +159,9 @@ def output_tokens(context_tokens: int) -> int:
     return max(MIN_OUTPUT_TOKENS, context_tokens // 8)
 
 
-def system_prompt(glossary: Sequence[str] = ()) -> str:
-    """El prompt con los nombres propios del glosario, si hay."""
-    if not glossary:
-        return SYSTEM_PROMPT
-    return (SYSTEM_PROMPT + "\n- Nombres propios que pueden aparecer, bien escritos: "
-            + ", ".join(glossary) + ". Si en la transcripción aparece uno mal escrito o "
-            "parecido, escríbelo como aquí.")
-
-
-def chunk_chars(context_tokens: int, prompt: str = SYSTEM_PROMPT) -> int:
+def chunk_chars(context_tokens: int) -> int:
     """Caracteres de transcripción por trozo que caben con el prompt y la respuesta."""
-    prompt = (len(prompt) + len(USER_PREFIX)) / CHARS_PER_TOKEN
+    prompt = (len(SYSTEM_PROMPT) + len(USER_PREFIX)) / CHARS_PER_TOKEN
     free = context_tokens - output_tokens(context_tokens) - TEMPLATE_TOKENS - prompt
     return min(MAX_CHUNK_CHARS, max(MIN_CHUNK_CHARS, int(free * CHARS_PER_TOKEN * CHUNK_FILL)))
 
@@ -286,10 +277,9 @@ def merge_points(points: Iterable[Point]) -> list[Point]:
     return sorted(kept, key=lambda p: (_ORDER[p.category], p.start_us))
 
 
-def _ask(config: LLMConfig, lines: Sequence[Line], cancel: threading.Event,
-         prompt: str = SYSTEM_PROMPT) -> list[Point]:
+def _ask(config: LLMConfig, lines: Sequence[Line], cancel: threading.Event) -> list[Point]:
     messages = [
-        {"role": "system", "content": prompt},
+        {"role": "system", "content": SYSTEM_PROMPT},
         {"role": "user", "content": USER_PREFIX + format_chunk(lines)},
     ]
     try:
@@ -299,8 +289,7 @@ def _ask(config: LLMConfig, lines: Sequence[Line], cancel: threading.Event,
         if len(lines) < 2:
             raise
         half = len(lines) // 2
-        return (_ask(config, lines[:half], cancel, prompt)
-                + _ask(config, lines[half:], cancel, prompt))
+        return _ask(config, lines[:half], cancel) + _ask(config, lines[half:], cancel)
     return parse_answer(answer, lines)
 
 
@@ -360,7 +349,6 @@ def extract_points(
     cancel: threading.Event,
     on_progress: Callable[[float], None] = lambda _f: None,
     on_status: Callable[[str], None] = lambda _s: None,
-    glossary: Sequence[str] = (),
 ) -> list[Point]:
     """Puntos de toda la reunión (bloqueante; llamar desde un hilo)."""
     if not lines:
@@ -368,8 +356,7 @@ def extract_points(
     on_status("Preparando el modelo en LM Studio…")
     context = prepare_model(config)
     config = dataclasses.replace(config, max_tokens=output_tokens(context))
-    prompt = system_prompt(glossary)
-    chunks = split_chunks(lines, chunk_chars(context, prompt))
+    chunks = split_chunks(lines, chunk_chars(context))
     found: list[Point] = []
     steps = len(chunks) + 1  # y la pasada de «Lo principal»
     on_progress(0.0)
@@ -377,7 +364,7 @@ def extract_points(
         if cancel.is_set():
             raise LLMCancelled("Cancelado")
         on_status(f"Buscando puntos importantes (parte {index + 1} de {len(chunks)})…")
-        found.extend(_ask(config, chunk, cancel, prompt))
+        found.extend(_ask(config, chunk, cancel))
         on_progress((index + 1) / steps)
     if cancel.is_set():
         raise LLMCancelled("Cancelado")

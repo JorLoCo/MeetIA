@@ -30,7 +30,6 @@ from meetia.ai.extract import (
     parse_time,
     sections,
     split_chunks,
-    system_prompt,
 )
 from meetia.ai.lmstudio import LLMCancelled, LLMConfig, LLMTruncated
 from meetia.core.transcript import Line
@@ -295,24 +294,6 @@ def test_sections_put_the_main_points_first() -> None:
         ("tareas", ["Enviar el presupuesto"]),
     ]
     assert sections(points[1:2]) == [(CATEGORIES[0], points[1:2])]
-
-
-def test_glossary_goes_into_the_prompt_and_leaves_room_for_it(monkeypatch: pytest.MonkeyPatch) -> None:
-    names = ["Zorzal Logística", "Pirámide Azul"]
-    assert system_prompt() == SYSTEM_PROMPT
-    prompt = system_prompt(names)
-    assert prompt.startswith(SYSTEM_PROMPT) and "Zorzal Logística, Pirámide Azul." in prompt
-    assert chunk_chars(4096, prompt) < chunk_chars(4096)
-    prompts: list[str] = []
-
-    def fake(config, messages, schema, cancel):
-        prompts.append(messages[0]["content"])
-        return {}
-
-    monkeypatch.setattr(extract, "chat_json", fake)
-    extract_points([line(0)], CONFIG, threading.Event(), glossary=names)
-    extract_points([line(0)], CONFIG, threading.Event())
-    assert prompts == [prompt, SYSTEM_PROMPT]
 
 
 def test_cancel_before_asking(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -17,7 +17,6 @@ from meetia.media.transcribe import (
     TranscriptionError,
     WhisperConfig,
     decode_audio,
-    hotwords,
     transcribe_file,
 )
 
@@ -40,9 +39,8 @@ def fake_whisper(monkeypatch: pytest.MonkeyPatch):
     calls: list[str] = []
     state = {"cuda_fails": False}
 
-    def run(audio, model, device, language, duration_s, cancel, on_progress, glossary):
+    def run(audio, model, device, language, duration_s, cancel, on_progress):
         calls.append(f"{device}:{model}:{language}")
-        state["glossary"] = glossary
         if device == "cuda" and state["cuda_fails"]:
             raise RuntimeError("Library cublas64_12.dll is not found")
         on_progress(1.0)
@@ -114,18 +112,6 @@ def test_parts_are_transcribed_as_one_meeting(tools: FFmpegTools, beeps: Path, t
     assert again == result and len(heard) == 1
     # No se creó ningún audio ni video unido.
     assert sorted(f.name for f in tmp_path.iterdir() if f.is_file()) == ["parte 2.wav", beeps.name]
-
-
-def test_glossary_reaches_whisper_as_hotwords(tools: FFmpegTools, beeps: Path, fake_whisper,
-                                              monkeypatch: pytest.MonkeyPatch) -> None:
-    _, state = fake_whisper
-    transcribe_file(tools.ffmpeg, beeps, WhisperConfig(), threading.Event())
-    assert state["glossary"] == ()
-    config = WhisperConfig.from_env("es", ["Zorzal Logística", "Pirámide Azul"])
-    transcribe_file(tools.ffmpeg, beeps, config, threading.Event())
-    assert state["glossary"] == ("Zorzal Logística", "Pirámide Azul")
-    assert hotwords(state["glossary"]) == "Zorzal Logística, Pirámide Azul"
-    assert hotwords(()) is None
 
 
 def test_part_without_audio_names_the_file(tools: FFmpegTools, beeps: Path, silent_video: Path,
