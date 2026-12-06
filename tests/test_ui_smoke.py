@@ -185,6 +185,58 @@ def test_reopened_meeting_shows_its_saved_points(app, tools: FFmpegTools, beeps:
     window.close()
 
 
+def test_opening_the_meetia_file_reopens_the_meeting(
+        app, tools: FFmpegTools, beeps: Path, destination: Path, folder_asks: list[str],
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("meetia.ui.main_window.transcribe_file",
+                        lambda *a, **k: transcribe.Transcript("es", "small", (Word("Hola.", 0, 1),)))
+    monkeypatch.setattr("meetia.ui.main_window.extract_points",
+                        lambda *a, **k: [Point("decisiones", "Usar Stripe", 0)])
+    window = MainWindow(tools)
+    window.open_path(beeps)
+    wait_until(app, lambda: window.transcript is not None)
+    window.start_extraction()
+    wait_until(app, lambda: window.points_found is not None)
+    window.close()
+
+    seen = {}
+
+    def transcribe_again(ffmpeg, path, config, cancel, on_progress, on_status, folder):
+        seen.update(path=path, language=config.language, folder=folder)
+        return transcribe.Transcript("es", "small", (Word("Hola.", 0, 1),))
+
+    monkeypatch.setattr("meetia.ui.main_window.transcribe_file", transcribe_again)
+    monkeypatch.setattr("meetia.ui.main_window.extract_points",
+                        lambda *a, **k: pytest.fail("no debía extraer otra vez"))
+    asks_before = len(folder_asks)
+    window = MainWindow(tools)
+    window.language.setCurrentIndex(window.language.findData("en"))
+    window.open_path(destination / "reunión del lunes.meetia")
+    wait_until(app, lambda: window.transcript is not None)
+    assert len(folder_asks) == asks_before  # no pregunta la carpeta: es la del archivo
+    assert seen == {"path": beeps, "language": "es", "folder": destination}
+    assert window.destination == destination and window.language.currentData() == "es"
+    assert [r.text_label.text() for r in window.points.rows] == ["Usar Stripe"]
+    window.close()
+
+
+def test_meetia_file_whose_recording_is_gone(app, tools: FFmpegTools, beeps: Path, destination: Path,
+                                             monkeypatch: pytest.MonkeyPatch) -> None:
+    from meetia.store import meeting_file, save_transcript
+    save_transcript(destination, beeps, transcribe.Transcript("es", "small", ()), "es")
+    beeps.unlink()
+    warnings: list[str] = []
+    monkeypatch.setattr("meetia.ui.main_window.QMessageBox.warning",
+                        lambda parent, title, text: warnings.append(title))
+    window = MainWindow(tools)
+    window.open_path(meeting_file(destination, beeps))
+    assert warnings == ["No se encontró la grabación"] and window.destination is None
+    (destination / "otra.meetia").write_text("{roto", encoding="utf-8")
+    window.open_path(destination / "otra.meetia")
+    assert warnings[-1] == "No se pudo abrir"
+    window.close()
+
+
 def test_export_points(app, tools: FFmpegTools, beeps: Path, tmp_path: Path, destination: Path,
                        monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("meetia.ui.main_window.transcribe_file",

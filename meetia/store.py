@@ -74,6 +74,14 @@ def _matching(folder: Path, path: Path, models: Sequence[str], language: str) ->
     return data if data.get("model") in models else None
 
 
+def meeting_source(file: Path) -> tuple[Path, str] | None:
+    """De un archivo ``.meetia``: la grabación y el idioma con que se transcribió."""
+    data = _read(file)
+    if data is None or data.get("version") != STORE_VERSION or not data.get("source"):
+        return None
+    return Path(str(data["source"])), str(data.get("requested_language", "es"))
+
+
 def load_transcript(folder: Path, path: Path, models: Sequence[str], language: str) -> Transcript | None:
     """La transcripción guardada en ``folder``, si se hizo con uno de ``models``."""
     data = _matching(folder, path, models, language)

@@ -37,7 +37,7 @@ from meetia.media.transcribe import (
 )
 from meetia.export import EXPORT_FILTERS, export_points, export_target, meeting_info
 from meetia.settings import last_destination, remember_destination
-from meetia.store import load_points, save_points
+from meetia.store import MEETING_SUFFIX, load_points, meeting_source, save_points
 from meetia.ui.cards import PointsView
 from meetia.ui.player import PlayerBar
 from meetia.ui.tasks import BackgroundTasks
@@ -163,8 +163,9 @@ class MainWindow(QMainWindow):
 
     def choose_file(self) -> None:
         patterns = " ".join(f"*{ext}" for ext in AUDIO_VIDEO_EXTENSIONS)
-        name, _ = QFileDialog.getOpenFileName(self, "Abrir grabación", "",
-                                              f"Audio o video ({patterns});;Todos (*.*)")
+        filters = (f"Audio, video o reunión de MeetIA ({patterns} *{MEETING_SUFFIX});;"
+                   f"Reunión de MeetIA (*{MEETING_SUFFIX});;Todos (*.*)")
+        name, _ = QFileDialog.getOpenFileName(self, "Abrir grabación", "", filters)
         if name:
             self.open_path(Path(name))
 
@@ -188,8 +189,27 @@ class MainWindow(QMainWindow):
         remember_destination(folder)
         return folder
 
+    def open_meeting(self, file: Path) -> None:
+        """Vuelve a abrir una reunión guardada: su grabación, en su carpeta y con su idioma."""
+        source = meeting_source(file)
+        if source is None:
+            QMessageBox.warning(self, "No se pudo abrir", f"No es una reunión de MeetIA válida:\n{file}")
+            return
+        recording, language = source
+        if not recording.is_file():
+            QMessageBox.warning(self, "No se encontró la grabación",
+                                f"La reunión es de esta grabación, que ya no está ahí:\n{recording}")
+            return
+        index = self.language.findData(language)
+        if index >= 0:
+            self.language.setCurrentIndex(index)
+        self.open_path(recording, file.parent)
+
     def open_path(self, path: Path, destination: Path | None = None) -> None:
         """Abre una grabación; sin ``destination``, pregunta en qué carpeta guardar los resultados."""
+        if path.suffix.lower() == MEETING_SUFFIX:
+            self.open_meeting(path)
+            return
         if self._tools is None:
             QMessageBox.warning(self, "FFmpeg no disponible", "Sin FFmpeg no se puede leer el audio.")
             return
