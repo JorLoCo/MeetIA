@@ -9,6 +9,8 @@ App de escritorio para Windows que transcribe grabaciones de reuniones de forma 
 - La transcribe con Whisper (faster-whisper) en segundo plano, con barra de progreso y botón
   para cancelar. En una GPU NVIDIA usa `large-v3-turbo`; si la GPU falla, `small` en la CPU.
 - Muestra la transcripción en frases, cada una con el minuto en que se dijo.
+- Abajo hay una barra para escuchar la grabación (la barra espaciadora reproduce o pausa). Un
+  clic en una frase de la transcripción la reproduce desde ese momento.
 - Idioma: español (por defecto), automático o inglés.
 - Guarda cada transcripción en `Documentos\MeetIA\transcripciones`, con el nombre de la
   grabación delante. Al volver a abrir la misma grabación se carga al momento, sin
@@ -16,7 +18,9 @@ App de escritorio para Windows que transcribe grabaciones de reuniones de forma 
 - Con «Extraer puntos», un modelo local de LM Studio (`qwen2.5-7b-instruct`) lee la
   transcripción y la ordena en requerimientos, advertencias, ideas, arreglos, decisiones,
   tareas, fechas y plazos, y dudas sin resolver, cada punto con el minuto en que se dijo. Las
-  reuniones largas se leen por partes y se quitan los puntos repetidos.
+  reuniones largas se leen por partes y se quitan los puntos repetidos. Se muestran en
+  tarjetas de colores, una por apartado; un clic en un punto reproduce el momento en que se
+  dijo.
 
 ## Requisitos
 
@@ -56,6 +60,8 @@ meetia/core/transcript.py  palabras, frases y formato de tiempo
 meetia/media/tools.py      localización y ejecución de FFmpeg (de PromptCut)
 meetia/media/transcribe.py Whisper: audio con FFmpeg, GPU/CPU y transcripciones guardadas
 meetia/ui/main_window.py   ventana principal
+meetia/ui/player.py        barra para escuchar la grabación
+meetia/ui/cards.py         tarjetas de colores de los puntos
 meetia/ui/tasks.py         tareas en segundo plano (de PromptCut)
 tests/                     pytest
 ```
