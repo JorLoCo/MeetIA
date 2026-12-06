@@ -17,6 +17,8 @@ App de escritorio para Windows que transcribe grabaciones de reuniones de forma 
   (`- transcripción.txt`), los puntos (`- puntos.md` y `- puntos.html`) y la reunión
   (`.meetia`). Al abrir el archivo `.meetia` se carga al momento con sus puntos, sin
   transcribirla ni extraerlos otra vez. La grabación no se mueve, no se copia y no se borra.
+- Si en la carpeta de destino ya hay archivos de otra reunión con el mismo nombre, pregunta si
+  reemplazarlos, guardarlos con otro nombre o cancelar.
 - Con «Extraer puntos», un modelo local de LM Studio (`qwen2.5-7b-instruct`) lee la
   transcripción y la ordena en requerimientos, advertencias, ideas, arreglos, decisiones,
   tareas, fechas y plazos, y dudas sin resolver, cada punto con el minuto en que se dijo. Las
