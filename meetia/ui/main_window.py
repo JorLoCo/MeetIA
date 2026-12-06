@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QInputDialog,
     QLabel,
+    QListView,
     QListWidget,
     QListWidgetItem,
     QMainWindow,
@@ -24,6 +25,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QProgressBar,
     QPushButton,
+    QSpinBox,
     QStackedWidget,
     QTabWidget,
     QVBoxLayout,
@@ -32,7 +34,15 @@ from PySide6.QtWidgets import (
 
 from meetia.ai.extract import CATEGORIES, Point, extract_points
 from meetia.ai.lmstudio import LLMCancelled, LLMConfig, LLMError
-from meetia.core.transcript import Line, Transcript, format_time, group_lines, line_at, replace_line
+from meetia.core.transcript import (
+    Line,
+    Transcript,
+    format_time,
+    group_lines,
+    line_at,
+    line_doubts,
+    replace_line,
+)
 from meetia.media.parts import end_time, meeting_parts, sort_parts, start_time
 from meetia.media.tools import FFmpegTools, ToolCancelled
 from meetia.media.transcribe import (
@@ -43,7 +53,12 @@ from meetia.media.transcribe import (
     transcribe_file,
 )
 from meetia.export import EXPORT_FILTERS, export_points, export_target, meeting_info
-from meetia.settings import last_destination, remember_destination
+from meetia.settings import (
+    doubt_percent,
+    last_destination,
+    remember_destination,
+    remember_doubt_percent,
+)
 from meetia.store import (
     MEETING_SUFFIX,
     MeetingPlace,
@@ -59,6 +74,7 @@ from meetia.store import (
 from meetia.ui.cards import PointsView
 from meetia.ui.player import PlayerBar
 from meetia.ui.tasks import BackgroundTasks
+from meetia.ui.transcript_view import DOUBTS_ROLE, LineDelegate
 
 STYLE = """
 QMainWindow { background: #f6f7fb; }
@@ -69,6 +85,7 @@ QPushButton { padding: 6px 14px; border-radius: 6px; background: #4361ee; color:
 QPushButton:disabled { background: #b8c0e8; }
 QPushButton#cancel { background: #ef476f; }
 #position { color: #4a4e69; }
+#hintSmall { color: #6c7086; }
 QListWidget { background: white; border: 1px solid #dde1ee; border-radius: 8px; font-size: 14px; }
 QListWidget::item { padding: 6px; border-bottom: 1px solid #f0f1f6; }
 QTabWidget::pane { border: none; }
@@ -83,6 +100,7 @@ QProgressBar::chunk { background: #4361ee; border-radius: 4px; }
 REPLACE, OTHER_NAME, CANCEL = "reemplazar", "otro nombre", "cancelar"
 LABELS = {c.key: c.label for c in CATEGORIES}
 EDIT_LINE = "Corregir la frase…"
+TIME_GAP = "    "  # entre el minuto y el texto de cada frase
 NO_POINTS_YET ="Pulsa «Extraer puntos» para buscar los puntos importantes de la reunión."
 
 
@@ -166,13 +184,37 @@ class MainWindow(QMainWindow):
         self.lines.itemClicked.connect(self._play_item)
         self.lines.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.lines.customContextMenuRequested.connect(self._line_menu)
+        self.lines.setItemDelegate(LineDelegate(self.lines))
+        self.lines.setResizeMode(QListView.ResizeMode.Adjust)  # vuelve a ajustar al cambiar el ancho
+        self.doubt = QSpinBox()
+        self.doubt.setRange(0, 100)
+        self.doubt.setSingleStep(5)
+        self.doubt.setSuffix(" %")
+        self.doubt.setSpecialValueText("no subrayar")
+        self.doubt.setValue(doubt_percent())
+        self.doubt.setToolTip("Las palabras que Whisper reconoció con menos confianza que esta "
+                              "se subrayan en rojo en la transcripción")
+        self.doubt.valueChanged.connect(self._doubt_changed)
+        doubt_label = QLabel("Palabras dudosas: confianza menor a")
+        doubt_label.setToolTip(self.doubt.toolTip())
+        doubt_label.setObjectName("hintSmall")
+        doubt_row = QHBoxLayout()
+        doubt_row.setContentsMargins(0, 6, 0, 0)
+        doubt_row.addStretch(1)
+        doubt_row.addWidget(doubt_label)
+        doubt_row.addWidget(self.doubt)
+        self.transcript_tab = QWidget()
+        transcript_layout = QVBoxLayout(self.transcript_tab)
+        transcript_layout.setContentsMargins(0, 0, 0, 0)
+        transcript_layout.addWidget(self.lines, 1)
+        transcript_layout.addLayout(doubt_row)
         self.points = PointsView()
         self.points.play_requested.connect(self.play_point)
         self.points.edit_requested.connect(self.edit_point)
         self.points.move_requested.connect(self.move_point)
         self.points.delete_requested.connect(self.delete_point)
         self.tabs = QTabWidget()
-        self.tabs.addTab(self.lines, "Transcripción")
+        self.tabs.addTab(self.transcript_tab, "Transcripción")
         self.tabs.addTab(self.points, "Puntos")
         self.stack = QStackedWidget()
         self.stack.addWidget(hint)
@@ -362,7 +404,7 @@ class MainWindow(QMainWindow):
         self.points_found = None
         self.lines.clear()
         self.points.show_points([], NO_POINTS_YET)
-        self.tabs.setCurrentWidget(self.lines)
+        self.tabs.setCurrentWidget(self.transcript_tab)
         self.stack.setCurrentIndex(0)
         more = f" (y {len(parts) - 1} parte{'s' if len(parts) > 2 else ''} más)" if len(parts) > 1 else ""
         self.setWindowTitle(f"MeetIA — {parts[0].name}{more}")
@@ -429,9 +471,10 @@ class MainWindow(QMainWindow):
         lines = group_lines(transcript.words)
         self._transcript_lines = lines
         for line in lines:
-            item = QListWidgetItem(f"{format_time(line.start_us)}    {line.text}")
+            item = QListWidgetItem(f"{format_time(line.start_us)}{TIME_GAP}{line.text}")
             item.setData(Qt.ItemDataRole.UserRole, line.start_us)
             self.lines.addItem(item)
+        self._mark_doubts()
         self.stack.setCurrentIndex(1)
         if transcript.is_empty:
             self.status.setText("No se oyó nada que transcribir")
@@ -439,6 +482,27 @@ class MainWindow(QMainWindow):
             parts = f" · {len(self._parts)} partes" if len(self._parts) > 1 else ""
             self.status.setText(f"{len(lines)} frases · {format_time(transcript.duration_us)}{parts} "
                                 f"· {transcript.model}")
+
+    def _mark_doubts(self) -> None:
+        """Subraya en cada frase las palabras con menos confianza que la elegida (las
+        transcripciones guardadas sin confianza se ven sin subrayar)."""
+        if self.transcript is None:
+            return
+        doubts = line_doubts(self.transcript.words, self.doubt.value() / 100)
+        for row, (line, ranges) in enumerate(zip(self._transcript_lines, doubts)):
+            item = self.lines.item(row)
+            offset = len(format_time(line.start_us) + TIME_GAP)
+            item.setData(DOUBTS_ROLE, [(offset + a, offset + b) for a, b in ranges])
+            words = ", ".join(f"«{line.text[a:b]}»" for a, b in ranges)
+            # Sin dudosas, la ayuda general de la lista.
+            item.setData(Qt.ItemDataRole.ToolTipRole,
+                         f"Clic para escuchar, clic derecho para corregir\nDudosas: {words}"
+                         if ranges else None)
+
+    def _doubt_changed(self, percent: int) -> None:
+        remember_doubt_percent(percent)
+        self._mark_doubts()
+        self.lines.viewport().update()
 
     def _line_menu(self, pos) -> None:
         item = self.lines.itemAt(pos)

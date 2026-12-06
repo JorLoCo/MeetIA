@@ -5,6 +5,7 @@ from meetia.core.transcript import (
     format_time,
     group_lines,
     line_at,
+    line_doubts,
     line_spans,
     replace_line,
 )
@@ -58,6 +59,17 @@ def test_word_confidence_round_trip_and_old_transcripts() -> None:
     old = {"language": "es", "model": "small", "words": [{"t": "hola", "s": 0, "e": 1}]}
     assert Transcript.from_dict(old).words == (Word("hola", 0, 1),)
     assert Word.from_dict({"t": "x", "s": 0, "e": 1, "p": True}).prob is None
+
+
+def test_doubtful_words_of_each_line() -> None:
+    words = [Word("Hola.", 0, 1, 0.3), Word("Habla", 2, 3, 0.95), Word("Sorsal", 4, 5, 0.42),
+             Word("hoy", 6, 7), Word("mismo.", 8, 9, 0.5)]
+    lines = group_lines(words)
+    doubts = line_doubts(words, 0.5)
+    assert doubts == [[(0, 5)], [(6, 12)]]
+    assert lines[1].text[6:12] == "Sorsal"
+    assert line_doubts(words, 0.0) == [[], []]  # 0 %: no se subraya nada
+    assert line_doubts(words, 0.51)[1] == [(6, 12), (17, 23)]  # sin confianza («hoy»), nunca
 
 
 def test_corrected_words_lose_their_confidence() -> None:

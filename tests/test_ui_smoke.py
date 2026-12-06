@@ -21,6 +21,7 @@ from meetia.store import MeetingPlace, load_points, load_transcript, save_transc
 from meetia.ui.cards import DELETE, EDIT_TEXT, MOVE_TO, PointsView
 from meetia.ui.main_window import CANCEL, OTHER_NAME, REPLACE, MainWindow
 from meetia.ui.player import PlayerBar
+from meetia.ui.transcript_view import DOUBTS_ROLE
 
 
 @pytest.fixture(scope="module")
@@ -316,6 +317,52 @@ def test_a_line_of_the_transcript_can_be_corrected(app, tools: FFmpegTools, beep
     saved = load_transcript(place, beeps, ["small"], "es")
     assert saved == window.transcript
     assert [p.text for p in load_points(place, beeps, "small", "es")] == ["Revisarlo"]
+
+
+def test_doubtful_words_are_underlined_in_red(app, tools: FFmpegTools, beeps: Path,
+                                              settings_file: Path,
+                                              monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("meetia.ui.main_window.transcribe_file",
+                        lambda *a, **k: transcribe.Transcript("es", "small", (
+                            Word("Hola.", 0, 400_000, 0.99), Word("Habla", 2_000_000, 2_300_000, 0.9),
+                            Word("Sorsal", 2_350_000, 2_500_000, 0.31),
+                            Word("hoy.", 2_550_000, 2_900_000, 0.62))))
+    window = MainWindow(tools)
+    window.resize(700, 400)
+    window.show()
+    window.open_path(beeps)
+    wait_until(app, lambda: window.transcript is not None)
+    assert window.doubt.value() == 50
+    first, second = window.lines.item(0), window.lines.item(1)
+    assert first.data(DOUBTS_ROLE) == [] and first.toolTip() == ""
+    assert second.data(DOUBTS_ROLE) == [(14, 20)] and second.text()[14:20] == "Sorsal"
+    assert "Dudosas: «Sorsal»" in second.toolTip()
+
+    def red_pixels() -> int:
+        app.processEvents()
+        image = window.lines.viewport().grab().toImage()
+        return sum(1 for x in range(0, image.width(), 2) for y in range(image.height())
+                   if (c := image.pixelColor(x, y)).red() > 180 and c.green() < 120 and c.blue() < 120)
+
+    assert red_pixels() > 0
+    window.doubt.setValue(70)  # «hoy.» también
+    assert second.data(DOUBTS_ROLE) == [(14, 20), (21, 25)]
+    window.doubt.setValue(0)
+    assert second.data(DOUBTS_ROLE) == [] and red_pixels() == 0
+    window.doubt.setValue(65)
+    window.close()
+    assert MainWindow(tools).doubt.value() == 65  # se recuerda
+
+    # Una transcripción sin confianza (de antes) se ve igual, sin subrayar.
+    monkeypatch.setattr("meetia.ui.main_window.transcribe_file",
+                        lambda *a, **k: transcribe.Transcript("es", "small", (
+                            Word("Habla", 0, 300_000), Word("Sorsal.", 350_000, 500_000))))
+    window = MainWindow(tools)
+    window.open_path(beeps)
+    wait_until(app, lambda: window.transcript is not None)
+    assert window.lines.item(0).text() == "0:00    Habla Sorsal."
+    assert window.lines.item(0).data(DOUBTS_ROLE) == []
+    window.close()
 
 
 def test_reopened_meeting_shows_its_saved_points(app, tools: FFmpegTools, beeps: Path,

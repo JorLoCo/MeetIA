@@ -107,6 +107,21 @@ def group_lines(words: Sequence[Word], gap_us: int = LINE_GAP_US,
             for start, end in line_spans(words, gap_us, max_words)]
 
 
+def line_doubts(words: Sequence[Word], threshold: float) -> list[list[tuple[int, int]]]:
+    """Por cada frase de ``group_lines``, dónde están (inicio y fin en su texto) las palabras
+    con confianza menor que ``threshold``. Las palabras sin confianza nunca son dudosas."""
+    result: list[list[tuple[int, int]]] = []
+    for start, end in line_spans(words):
+        ranges: list[tuple[int, int]] = []
+        position = 0
+        for word in words[start:end]:
+            if word.prob is not None and word.prob < threshold:
+                ranges.append((position, position + len(word.text)))
+            position += len(word.text) + 1
+        result.append(ranges)
+    return result
+
+
 def replace_line(transcript: Transcript, index: int, text: str) -> Transcript:
     """La transcripción con la frase ``index`` (de ``group_lines``) corregida a ``text``.
 
