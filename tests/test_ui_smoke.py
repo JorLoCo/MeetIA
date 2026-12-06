@@ -113,6 +113,33 @@ def test_extract_points_lists_them_by_category(app, tools: FFmpegTools, beeps: P
     window.close()
 
 
+def test_reopened_meeting_shows_its_saved_points(app, tools: FFmpegTools, beeps: Path,
+                                                 monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("meetia.ui.main_window.transcribe_file",
+                        lambda *a, **k: transcribe.Transcript("es", "small", (Word("Hola.", 0, 1),)))
+    monkeypatch.setattr("meetia.ui.main_window.extract_points",
+                        lambda *a, **k: [Point("decisiones", "Usar Stripe", 0)])
+    window = MainWindow(tools)
+    window.open_path(beeps)
+    wait_until(app, lambda: window.transcript is not None)
+    assert window.extract_button.text() == "Extraer puntos"
+    window.start_extraction()
+    wait_until(app, lambda: window.points_found is not None)
+    assert window.extract_button.text() == "Extraer de nuevo"
+    window.close()
+
+    monkeypatch.setattr("meetia.ui.main_window.extract_points",
+                        lambda *a, **k: pytest.fail("no debía extraer otra vez"))
+    window = MainWindow(tools)
+    window.open_path(beeps)
+    wait_until(app, lambda: window.transcript is not None)
+    assert window.points_found == [Point("decisiones", "Usar Stripe", 0)]
+    assert [r.text_label.text() for r in window.points.rows] == ["Usar Stripe"]
+    assert "(guardados)" in window.status.text()
+    assert window.extract_button.text() == "Extraer de nuevo" and window.extract_button.isEnabled()
+    window.close()
+
+
 def test_points_view_without_points(app) -> None:
     view = PointsView()
     view.show_points([Point("ideas", "Una idea", 0)])

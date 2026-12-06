@@ -35,6 +35,7 @@ from meetia.media.transcribe import (
     WhisperConfig,
     transcribe_file,
 )
+from meetia.store import load_points, save_points
 from meetia.ui.cards import PointsView
 from meetia.ui.player import PlayerBar
 from meetia.ui.tasks import BackgroundTasks
@@ -77,6 +78,7 @@ class MainWindow(QMainWindow):
         self._job_cancel: threading.Event | None = None
         self._job_id = 0
         self._path: Path | None = None
+        self._language = "es"  # con el que se transcribió: parte de la clave de la reunión guardada
         self.transcript: Transcript | None = None
         self.points_found: list[Point] | None = None
         self._cancelled_text = ""
@@ -197,6 +199,7 @@ class MainWindow(QMainWindow):
         self._job_cancel = cancel
         self._cancelled_text = "Transcripción cancelada"
         config = WhisperConfig.from_env(self.language.currentData())
+        self._language = config.language or "auto"
         ffmpeg = self._tools.ffmpeg
         signals = self._signals
         self.progress.setValue(0)
@@ -220,8 +223,13 @@ class MainWindow(QMainWindow):
         if job_id != self._job_id:
             return
         self.transcript = transcript
-        self._set_busy(False)
         self.show_transcript(transcript)
+        if self._path is not None and not transcript.is_empty:
+            saved = load_points(self._path, transcript.model, self._language)
+            if saved is not None:
+                self.points_found = saved
+                self.show_points(saved, saved_before=True)
+        self._set_busy(False)
 
     def _failed(self, job_id: int, exc: Exception) -> None:
         if job_id != self._job_id:
@@ -272,15 +280,18 @@ class MainWindow(QMainWindow):
                                   on_status=signals.status.emit)
 
         self._tasks.submit(work,
-                           lambda result: self._extracted(job_id, result),
+                           lambda result: self._extracted(job_id, result, config.model),
                            lambda exc: self._extraction_failed(job_id, exc))
 
-    def _extracted(self, job_id: int, points: list[Point]) -> None:
+    def _extracted(self, job_id: int, points: list[Point], llm_model: str) -> None:
         if job_id != self._job_id:
             return
-        self._set_busy(False)
         self.points_found = points
+        self._set_busy(False)
         self.show_points(points)
+        if self._path is not None and self.transcript is not None:
+            if not save_points(self._path, self.transcript, self._language, points, llm_model):
+                self.status.setText(self.status.text() + " · no se pudieron guardar")
 
     def _extraction_failed(self, job_id: int, exc: Exception) -> None:
         if job_id != self._job_id:
@@ -293,12 +304,13 @@ class MainWindow(QMainWindow):
         message = str(exc) if isinstance(exc, LLMError) else f"Error inesperado: {exc}"
         QMessageBox.warning(self, "No se pudieron extraer los puntos", message)
 
-    def show_points(self, points: list[Point]) -> None:
+    def show_points(self, points: list[Point], saved_before: bool = False) -> None:
         self.points.show_points(points, "No se encontraron puntos importantes en la reunión.")
+        when = " (guardados)" if saved_before else ""
         if points:
-            self.status.setText(f"{len(points)} puntos importantes · clic en uno para escucharlo")
+            self.status.setText(f"{len(points)} puntos importantes{when} · clic en uno para escucharlo")
         else:
-            self.status.setText("No se encontraron puntos importantes")
+            self.status.setText(f"No se encontraron puntos importantes{when}")
         self.tabs.setCurrentWidget(self.points)
 
     def _play_item(self, item: QListWidgetItem) -> None:
@@ -322,6 +334,7 @@ class MainWindow(QMainWindow):
         self.language.setEnabled(not busy)
         has_text = self.transcript is not None and not self.transcript.is_empty
         self.extract_button.setEnabled(not busy and has_text)
+        self.extract_button.setText("Extraer de nuevo" if self.points_found is not None else "Extraer puntos")
 
     def closeEvent(self, event) -> None:  # noqa: N802
         if self._job_cancel is not None:
