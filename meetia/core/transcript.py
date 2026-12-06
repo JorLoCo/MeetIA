@@ -107,15 +107,41 @@ def group_lines(words: Sequence[Word], gap_us: int = LINE_GAP_US,
             for start, end in line_spans(words, gap_us, max_words)]
 
 
+# Palabras que casi siempre están bien aunque Whisper dude de ellas: no se marcan como
+# dudosas. Además de estas, ninguna de 3 letras o menos («no», «y», «es», «voy»).
+DOUBT_MIN_LETTERS = 4
+COMMON_WORDS = frozenset("""
+    unos unas
+    ante bajo cabe contra desde durante entre hacia hasta mediante para según segun sobre
+    tras pero sino aunque porque pues como cómo cuando cuándo mientras donde dónde entonces
+    también tambien tampoco luego sea bien
+    ella ello ellas ellos nosotros nosotras vosotros vosotras usted ustedes
+    mío mía míos mías tuyo tuya tuyos tuyas suyo suya suyos suyas nuestro nuestra nuestros
+    nuestras conmigo contigo consigo
+    este esta esto estos estas ese esa eso esos esas aquel aquella aquello aquellos aquellas
+    algo alguien alguno alguna algunos algunas nada nadie ninguno ninguna quien quién quienes
+    quiénes cual cuál cuales cuáles cuanto cuánto cuanta cuánta cuantos cuántos cuantas
+    cuántas todo toda todos todas otro otra otros otras mismo misma mismos mismas cada
+""".split())
+_EDGES = "¿?¡!.,;:«»\"'“”‘’…()[]-—"
+
+
+def is_doubt_candidate(text: str) -> bool:
+    """Si una palabra puede marcarse como dudosa: ni corta ni de las comunes."""
+    word = text.strip(_EDGES).lower()
+    return len(word) >= DOUBT_MIN_LETTERS and word not in COMMON_WORDS
+
+
 def line_doubts(words: Sequence[Word], threshold: float) -> list[list[tuple[int, int]]]:
     """Por cada frase de ``group_lines``, dónde están (inicio y fin en su texto) las palabras
-    con confianza menor que ``threshold``. Las palabras sin confianza nunca son dudosas."""
+    con confianza menor que ``threshold``. Las palabras sin confianza nunca son dudosas, ni
+    las cortas o comunes (``is_doubt_candidate``)."""
     result: list[list[tuple[int, int]]] = []
     for start, end in line_spans(words):
         ranges: list[tuple[int, int]] = []
         position = 0
         for word in words[start:end]:
-            if word.prob is not None and word.prob < threshold:
+            if word.prob is not None and word.prob < threshold and is_doubt_candidate(word.text):
                 ranges.append((position, position + len(word.text)))
             position += len(word.text) + 1
         result.append(ranges)

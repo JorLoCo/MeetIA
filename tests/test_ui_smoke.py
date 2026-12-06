@@ -421,7 +421,7 @@ def test_review_the_doubtful_lines_one_after_another(app, tools: FFmpegTools, be
 
     monkeypatch.setattr(LineEditor, "exec", fix_and_go_on)
     window.review_doubts()
-    assert opened == [("Habla Sorsal.", ["Sorsal."], True), ("Nos bemos.", ["Nos", "bemos."], False)]
+    assert opened == [("Habla Sorsal.", ["Sorsal."], True), ("Nos bemos.", ["bemos."], False)]
     assert played == [2_000_000, 6_000_000]
     assert window.status.text() == "No quedan frases con palabras dudosas"
     assert [window.lines.item(i).text()[8:] for i in range(4)] == [
@@ -447,7 +447,7 @@ def test_doubtful_words_are_underlined_in_red(app, tools: FFmpegTools, beeps: Pa
                         lambda *a, **k: transcribe.Transcript("es", "small", (
                             Word("Hola.", 0, 400_000, 0.99), Word("Habla", 2_000_000, 2_300_000, 0.9),
                             Word("Sorsal", 2_350_000, 2_500_000, 0.31),
-                            Word("hoy.", 2_550_000, 2_900_000, 0.62))))
+                            Word("ahora.", 2_550_000, 2_900_000, 0.62))))
     window = MainWindow(tools)
     window.resize(700, 400)
     window.show()
@@ -466,8 +466,8 @@ def test_doubtful_words_are_underlined_in_red(app, tools: FFmpegTools, beeps: Pa
                    if (c := image.pixelColor(x, y)).red() > 180 and c.green() < 120 and c.blue() < 120)
 
     assert red_pixels() > 0
-    window.doubt.setValue(70)  # «hoy.» también
-    assert second.data(DOUBTS_ROLE) == [(14, 20), (21, 25)]
+    window.doubt.setValue(70)  # «ahora.» también
+    assert second.data(DOUBTS_ROLE) == [(14, 20), (21, 27)]
     window.doubt.setValue(0)
     assert second.data(DOUBTS_ROLE) == [] and red_pixels() == 0
     window.doubt.setValue(65)

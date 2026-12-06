@@ -4,6 +4,7 @@ from meetia.core.transcript import (
     Word,
     format_time,
     group_lines,
+    is_doubt_candidate,
     line_at,
     line_doubts,
     line_spans,
@@ -63,13 +64,24 @@ def test_word_confidence_round_trip_and_old_transcripts() -> None:
 
 def test_doubtful_words_of_each_line() -> None:
     words = [Word("Hola.", 0, 1, 0.3), Word("Habla", 2, 3, 0.95), Word("Sorsal", 4, 5, 0.42),
-             Word("hoy", 6, 7), Word("mismo.", 8, 9, 0.5)]
+             Word("hoy", 6, 7), Word("tarde.", 8, 9, 0.5)]
     lines = group_lines(words)
     doubts = line_doubts(words, 0.5)
     assert doubts == [[(0, 5)], [(6, 12)]]
     assert lines[1].text[6:12] == "Sorsal"
     assert line_doubts(words, 0.0) == [[], []]  # 0 %: no se subraya nada
     assert line_doubts(words, 0.51)[1] == [(6, 12), (17, 23)]  # sin confianza («hoy»), nunca
+
+
+def test_short_and_common_words_are_never_doubtful() -> None:
+    words = [Word(text, i * 10, i * 10 + 5, 0.1) for i, text in enumerate(
+        ["Pero", "no", "o", "y", "es", "para", "voy", "«Eso»", "¿cómo", "nosotros", "Sorsal,",
+         "facturas."])]
+    (ranges,) = line_doubts(words, 0.5)
+    text = group_lines(words)[0].text
+    assert [text[a:b] for a, b in ranges] == ["Sorsal,", "facturas."]
+    assert is_doubt_candidate("Zorzal") and not is_doubt_candidate("¡Pues!")
+    assert not is_doubt_candidate("hay") and is_doubt_candidate("hoyo")
 
 
 def test_corrected_words_lose_their_confidence() -> None:
