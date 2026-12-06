@@ -22,6 +22,22 @@ def app():
     return QApplication.instance() or QApplication([])
 
 
+@pytest.fixture
+def folder_asks() -> list[str]:
+    """Carpeta inicial de cada vez que la ventana preguntó dónde guardar."""
+    return []
+
+
+@pytest.fixture(autouse=True)
+def destination(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, folder_asks: list[str]) -> Path:
+    """Carpeta que se «elige» cada vez que la ventana pregunta dónde guardar."""
+    folder = tmp_path / "resultados"
+    folder.mkdir()
+    monkeypatch.setattr("meetia.ui.main_window.QFileDialog.getExistingDirectory",
+                        lambda parent, title, start: folder_asks.append(start) or str(folder))
+    return folder
+
+
 def wait_until(app, condition, timeout=10.0) -> None:
     end = time.monotonic() + timeout
     while time.monotonic() < end:
@@ -48,6 +64,35 @@ def test_open_transcribes_and_lists_lines(app, tools: FFmpegTools, beeps: Path,
     texts = [window.lines.item(i).text() for i in range(window.lines.count())]
     assert texts == ["0:00    Hola.", "0:02    Necesitamos el reporte"]
     assert "2 frases" in window.status.text() and not window.cancel_button.isEnabled()
+    window.close()
+
+
+def test_opening_asks_for_the_destination_and_remembers_it(
+        app, tools: FFmpegTools, beeps: Path, destination: Path, folder_asks: list[str],
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("meetia.ui.main_window.transcribe_file",
+                        lambda *a, **k: transcribe.Transcript("es", "small", (Word("Hola.", 0, 1),)))
+    window = MainWindow(tools)
+    window.open_path(beeps)
+    wait_until(app, lambda: window.transcript is not None)
+    assert window.destination == destination
+    assert folder_asks == [str(beeps.parent)]  # la primera vez empieza junto a la grabación
+    window.close()
+
+    window = MainWindow(tools)
+    window.open_path(beeps)
+    assert folder_asks[-1] == str(destination)  # luego, en la última que se usó
+    window.close()
+
+
+def test_cancelling_the_destination_does_not_open(app, tools: FFmpegTools, beeps: Path,
+                                                  monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("meetia.ui.main_window.QFileDialog.getExistingDirectory", lambda *a: "")
+    monkeypatch.setattr("meetia.ui.main_window.transcribe_file",
+                        lambda *a, **k: pytest.fail("no debía transcribir"))
+    window = MainWindow(tools)
+    window.open_path(beeps)
+    assert window.destination is None and window.windowTitle() == "MeetIA"
     window.close()
 
 

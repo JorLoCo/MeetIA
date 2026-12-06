@@ -36,6 +36,7 @@ from meetia.media.transcribe import (
     transcribe_file,
 )
 from meetia.export import EXPORT_FILTERS, export_points, export_target, meeting_info
+from meetia.settings import last_destination, remember_destination
 from meetia.store import load_points, save_points
 from meetia.ui.cards import PointsView
 from meetia.ui.player import PlayerBar
@@ -79,6 +80,7 @@ class MainWindow(QMainWindow):
         self._job_cancel: threading.Event | None = None
         self._job_id = 0
         self._path: Path | None = None
+        self.destination: Path | None = None  # carpeta con todo lo de la reunión abierta
         self._language = "es"  # con el que se transcribió: parte de la clave de la reunión guardada
         self.transcript: Transcript | None = None
         self.points_found: list[Point] | None = None
@@ -175,15 +177,32 @@ class MainWindow(QMainWindow):
         if urls:
             self.open_path(Path(urls[0].toLocalFile()))
 
-    def open_path(self, path: Path) -> None:
+    def ask_destination(self, path: Path) -> Path | None:
+        """Carpeta donde quedará todo lo de la reunión; empieza en la última que se usó."""
+        start = last_destination() or path.parent
+        name = QFileDialog.getExistingDirectory(
+            self, f"Carpeta para los resultados de «{path.name}»", str(start))
+        if not name:
+            return None
+        folder = Path(name)
+        remember_destination(folder)
+        return folder
+
+    def open_path(self, path: Path, destination: Path | None = None) -> None:
+        """Abre una grabación; sin ``destination``, pregunta en qué carpeta guardar los resultados."""
         if self._tools is None:
             QMessageBox.warning(self, "FFmpeg no disponible", "Sin FFmpeg no se puede leer el audio.")
             return
         if not path.is_file():
             QMessageBox.warning(self, "No se encontró", f"No existe el archivo:\n{path}")
             return
+        if destination is None:
+            destination = self.ask_destination(path)
+            if destination is None:
+                return
         self.cancel()
         self._path = path
+        self.destination = destination
         self.transcript = None
         self.points_found = None
         self.lines.clear()

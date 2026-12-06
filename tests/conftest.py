@@ -26,6 +26,14 @@ def data_dir(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
     return folder
 
 
+@pytest.fixture(autouse=True)
+def settings_file(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
+    """Las preferencias van a un .ini temporal, nunca al registro de Windows."""
+    ini = tmp_path / "preferencias.ini"
+    monkeypatch.setenv("MEETIA_SETTINGS", str(ini))
+    return ini
+
+
 def _make(tools: FFmpegTools, out: Path, args: list[str]) -> Path:
     subprocess.run([tools.ffmpeg, "-hide_banner", "-loglevel", "error", "-y", *args, str(out)],
                    check=True)
