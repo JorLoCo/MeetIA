@@ -20,8 +20,13 @@ App de escritorio para Windows que transcribe grabaciones de reuniones de forma 
   Whisper reconoció con poca confianza se subrayan en rojo; debajo de la transcripción se elige
   desde qué confianza (50 % al principio; se recuerda). Las reuniones transcritas antes de que
   MeetIA guardara la confianza se abren igual, sin subrayado.
-- Con clic derecho en una frase se corrige su texto; las palabras que no cambian conservan su
-  minuto y los puntos ya extraídos se mantienen.
+- No se marcan como dudosas las palabras de 3 letras o menos ni los artículos, preposiciones,
+  conjunciones y pronombres, que casi siempre están bien; las siglas en mayúsculas (como «ID»)
+  sí se marcan aunque sean cortas.
+- Con doble clic, Enter o F2 en una frase se abre una ventana para corregirla, con sus
+  palabras dudosas marcadas y un botón para escucharla. Las palabras que no cambian conservan
+  su minuto, la frase queda revisada (ya no se subraya) y los puntos ya extraídos se mantienen.
+  «Revisar dudosas» abre una tras otra las frases con palabras dudosas.
 - Abajo hay una barra para escuchar la grabación (la barra espaciadora reproduce o pausa). Un
   clic en una frase de la transcripción la reproduce desde ese momento.
 - Idioma: español (por defecto), automático o inglés.
@@ -35,13 +40,18 @@ App de escritorio para Windows que transcribe grabaciones de reuniones de forma 
   transcripción y la ordena en requerimientos, advertencias, ideas, arreglos, decisiones,
   tareas, fechas y plazos, y dudas sin resolver, cada punto en un solo apartado y con el minuto
   en que se dijo. Si el modelo no estaba cargado, MeetIA lo carga con 16384 tokens de contexto.
-  Las reuniones largas se leen por partes y se quitan los puntos repetidos. Después se eligen
-  entre 5 y 10 puntos para «Lo principal», repartidos por tramos de toda la reunión.
+  Las reuniones largas se leen por partes y se quitan los puntos repetidos. Una pasada aparte
+  busca los plazos solo en los tramos donde se menciona un tiempo (días de la semana,
+  «mañana», «la próxima semana», «en dos semanas», fechas). Después se eligen entre 5 y 10
+  puntos para «Lo principal», repartidos por tramos de toda la reunión.
 - Los puntos se muestran en tarjetas de colores, una por apartado, con «Lo principal» arriba.
   Un clic en un punto reproduce el momento en que se dijo y marca esa frase en la
-  transcripción; al pasar el ratón se ve qué se decía en ese minuto. Con clic derecho se puede
-  corregir su texto, cambiarlo de apartado o borrarlo; el cambio se guarda en el `.meetia`, en
-  `- puntos.md` y en `- puntos.html`.
+  transcripción; al pasar el ratón se ve qué se decía en ese minuto. Con doble clic en un punto
+  se abre una ventana para corregir su texto, cambiarlo de apartado, ponerlo o quitarlo de «Lo
+  principal», escucharlo o borrarlo; con clic derecho también se puede cambiar de apartado o
+  borrar. Los cambios se guardan en el `.meetia`, en `- puntos.md` y en `- puntos.html`.
+- «Deshacer» (o Ctrl+Z) vuelve atrás, una por una, las correcciones de puntos y frases, hasta
+  que se abre otra reunión o se extraen los puntos de nuevo.
 - «Exportar…» guarda los puntos de una reunión en Markdown (`.md`) o como página web con las
   tarjetas de colores (`.html`), que se puede abrir en el navegador o imprimir a PDF.
 
@@ -63,6 +73,9 @@ Variables opcionales: `MEETIA_WHISPER_DEVICE` (`auto`, `cuda`, `cpu`),
 ```powershell
 ..\PromptCut\.venv\Scripts\python app.py               # o: app.py ruta\a\la\grabacion.mp4
 ```
+
+O doble clic en `MeetIA.cmd`, que abre la app sin consola; se le puede arrastrar encima una
+grabación, varias partes o un `.meetia`.
 
 ## Pruebas
 
@@ -92,6 +105,7 @@ meetia/ui/main_window.py   ventana principal
 meetia/ui/player.py        barra para escuchar la grabación
 meetia/ui/cards.py         tarjetas de colores de los puntos y su menú de clic derecho
 meetia/ui/transcript_view.py frases con las palabras dudosas subrayadas
+meetia/ui/editors.py       ventanas para corregir un punto o una frase
 meetia/ui/tasks.py         tareas en segundo plano (de PromptCut)
 tests/                     pytest
 ```
