@@ -1,8 +1,9 @@
-"""Punto de entrada: python app.py [grabación]"""
+"""Punto de entrada: python app.py [grabación o reunión .meetia, o varias partes]"""
 
 from __future__ import annotations
 
 import logging
+import os
 import sys
 from pathlib import Path
 
@@ -14,6 +15,11 @@ from meetia.ui.main_window import MainWindow
 
 
 def main() -> int:
+    # Con pythonw (MeetIA.cmd) no hay consola: lo que se escriba en ella se descarta.
+    if sys.stdout is None or sys.stderr is None:
+        devnull = open(os.devnull, "w", encoding="utf-8")  # noqa: SIM115
+        sys.stdout = sys.stdout or devnull
+        sys.stderr = sys.stderr or devnull
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
     app = QApplication(sys.argv)
     app.setApplicationName("MeetIA")
@@ -33,7 +39,7 @@ def main() -> int:
     if tools_error:
         QMessageBox.warning(window, "FFmpeg no disponible", tools_error)
     if len(sys.argv) > 1:
-        window.open_path(Path(sys.argv[1]))
+        window.open_paths([Path(arg) for arg in sys.argv[1:]])
     return app.exec()
 
 
