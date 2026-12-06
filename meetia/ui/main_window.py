@@ -46,7 +46,7 @@ from meetia.store import (
     is_taken,
     load_points,
     meeting_source,
-    remove_files,
+    recycle_files,
     save_points,
 )
 from meetia.ui.cards import PointsView
@@ -208,7 +208,8 @@ class MainWindow(QMainWindow):
         box.setIcon(QMessageBox.Icon.Question)
         box.setWindowTitle("Ya hay una reunión con ese nombre")
         box.setText(f"En «{place.folder}» ya hay archivos de otra reunión llamada «{place.name}».")
-        box.setInformativeText("¿Qué quieres hacer?")
+        box.setInformativeText("Si eliges «Reemplazar», sus archivos se mandan a la Papelera de "
+                               "reciclaje.\n¿Qué quieres hacer?")
         replace = box.addButton("Reemplazar", QMessageBox.ButtonRole.DestructiveRole)
         other = box.addButton("Guardar con otro nombre", QMessageBox.ButtonRole.AcceptRole)
         cancel = box.addButton("Cancelar", QMessageBox.ButtonRole.RejectRole)
@@ -223,7 +224,12 @@ class MainWindow(QMainWindow):
         while is_taken(place, path):
             answer = self.ask_replace(place)
             if answer == REPLACE:
-                remove_files(place)
+                try:
+                    recycle_files(place)
+                except OSError as exc:
+                    QMessageBox.warning(self, "No se reemplazó la reunión",
+                                        f"{exc}.\nNo se cambió nada en «{place.folder}».")
+                    return None
                 return place
             if answer != OTHER_NAME:
                 return None

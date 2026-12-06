@@ -13,7 +13,7 @@ from meetia.store import (
     is_taken,
     load_points,
     load_transcript,
-    remove_files,
+    recycle_files,
     save_points,
     save_transcript,
 )
@@ -140,7 +140,7 @@ def test_meeting_with_another_name_keeps_its_own_files(recording: Path, folder: 
 
 
 def test_name_taken_by_another_recording(recording: Path, folder: Path, place: MeetingPlace,
-                                         tmp_path: Path) -> None:
+                                         tmp_path: Path, recycled: list[Path]) -> None:
     assert not is_taken(place, recording)  # carpeta vacía
     save_points(place, recording, TRANSCRIPT, "es", POINTS, "m")
     assert not is_taken(place, recording)  # es la misma reunión: se reabre
@@ -153,7 +153,10 @@ def test_name_taken_by_another_recording(recording: Path, folder: Path, place: M
     # «(2)» ya es de la otra grabación: se le vuelve a proponer, y a la primera se le da «(3)».
     assert free_place(place, other).name == "reunión del lunes (2)"
     assert free_place(place, recording).name == "reunión del lunes (3)"
-    remove_files(place)
+    recycle_files(place)
+    assert sorted(f.name for f in recycled) == [
+        "reunión del lunes - puntos.html", "reunión del lunes - puntos.md",
+        "reunión del lunes - transcripción.txt", "reunión del lunes.meetia"]
     assert not is_taken(place, other)
     assert sorted(f.name for f in folder.iterdir())[0].startswith("reunión del lunes (2)")
 

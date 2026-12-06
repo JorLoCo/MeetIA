@@ -22,6 +22,7 @@ from pathlib import Path
 from meetia.ai.extract import Point
 from meetia.core.transcript import Transcript
 from meetia.export import meeting_info, to_html, to_markdown, transcript_text
+from meetia.recycle import send_to_recycle_bin
 
 log = logging.getLogger(__name__)
 
@@ -137,10 +138,11 @@ def free_place(place: MeetingPlace, path: Path) -> MeetingPlace:
     return candidate
 
 
-def remove_files(place: MeetingPlace) -> None:
-    """Borra los archivos de la reunión con ese nombre (para reemplazarla)."""
-    for file in place.files:
-        file.unlink(missing_ok=True)
+def recycle_files(place: MeetingPlace) -> None:
+    """Manda a la Papelera los archivos de la reunión con ese nombre (para reemplazarla).
+
+    Lanza ``RecycleError`` si no se pudo; entonces no se reemplaza nada."""
+    send_to_recycle_bin(f for f in place.files if f.exists())
 
 
 def meeting_source(file: Path) -> tuple[Path, str] | None:

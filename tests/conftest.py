@@ -26,6 +26,21 @@ def settings_file(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
     return ini
 
 
+@pytest.fixture(autouse=True)
+def recycled(monkeypatch: pytest.MonkeyPatch) -> list[Path]:
+    """En las pruebas, «mandar a la Papelera» solo anota y quita el archivo: la Papelera
+    real del usuario no se toca."""
+    sent: list[Path] = []
+
+    def fake(paths) -> None:
+        for path in paths:
+            sent.append(Path(path))
+            Path(path).unlink()
+
+    monkeypatch.setattr("meetia.store.send_to_recycle_bin", fake)
+    return sent
+
+
 def _make(tools: FFmpegTools, out: Path, args: list[str]) -> Path:
     subprocess.run([tools.ffmpeg, "-hide_banner", "-loglevel", "error", "-y", *args, str(out)],
                    check=True)

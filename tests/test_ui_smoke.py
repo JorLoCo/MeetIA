@@ -15,6 +15,7 @@ from meetia.ai.lmstudio import LLMCancelled, LLMError
 from meetia.core.transcript import Word
 from meetia.media import transcribe
 from meetia.media.tools import FFmpegTools, ToolCancelled
+from meetia.recycle import RecycleError
 from meetia.store import MeetingPlace, save_transcript
 from meetia.ui.cards import PointsView
 from meetia.ui.main_window import CANCEL, OTHER_NAME, REPLACE, MainWindow
@@ -277,12 +278,13 @@ def test_same_name_cancel_keeps_everything(app, tools: FFmpegTools, destination:
     window.close()
 
 
-def test_same_name_replace(app, tools: FFmpegTools, destination: Path, same_name_elsewhere: Path,
-                           monkeypatch: pytest.MonkeyPatch) -> None:
+def test_same_name_replace_sends_the_old_files_to_the_recycle_bin(
+        app, tools: FFmpegTools, destination: Path, same_name_elsewhere: Path, recycled: list[Path],
+        monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(MainWindow, "ask_replace", lambda self, place: REPLACE)
     window = MainWindow(tools)
     window.open_path(same_name_elsewhere)
-    assert files_in(destination) == []  # lo de la otra reunión se quitó
+    assert sorted(f.name for f in recycled) == ORIGINAL and files_in(destination) == []
     assert window.place == MeetingPlace(destination, "reunión del lunes")
     wait_until(app, lambda: window.transcript is not None)
     assert window.points_found is None  # los puntos eran de la otra
@@ -309,17 +311,38 @@ def test_same_name_save_with_another_name(app, tools: FFmpegTools, destination: 
     window.close()
 
 
+def test_recycle_bin_failure_changes_nothing(app, tools: FFmpegTools, destination: Path,
+                                             same_name_elsewhere: Path,
+                                             monkeypatch: pytest.MonkeyPatch) -> None:
+    def refuse(paths) -> None:
+        raise RecycleError("Se canceló el envío a la Papelera")
+
+    monkeypatch.setattr("meetia.store.send_to_recycle_bin", refuse)
+    monkeypatch.setattr(MainWindow, "ask_replace", lambda self, place: REPLACE)
+    warnings: list[str] = []
+    monkeypatch.setattr("meetia.ui.main_window.QMessageBox.warning",
+                        lambda parent, title, text: warnings.append(title))
+    window = MainWindow(tools)
+    window.open_path(same_name_elsewhere)
+    assert warnings == ["No se reemplazó la reunión"]
+    assert window.place is None and files_in(destination) == ORIGINAL
+    window.close()
+
+
 def test_replace_question_buttons(app, tools: FFmpegTools, destination: Path) -> None:
     window = MainWindow(tools)
     place = MeetingPlace(destination, "reunión del lunes")
+    texts: list[str] = []
     for label, expected in [("Reemplazar", REPLACE), ("Guardar con otro nombre", OTHER_NAME),
                             ("Cancelar", CANCEL)]:
         def click(label=label) -> None:
             box = QApplication.activeModalWidget()
+            texts.append(box.informativeText())
             (button,) = [b for b in box.buttons() if b.text() == label]
             button.click()
         QTimer.singleShot(0, click)
         assert window.ask_replace(place) == expected
+    assert "Papelera de reciclaje" in texts[0]
     window.close()
 
 
