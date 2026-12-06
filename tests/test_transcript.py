@@ -84,6 +84,14 @@ def test_short_and_common_words_are_never_doubtful() -> None:
     assert not is_doubt_candidate("hay") and is_doubt_candidate("hoyo")
 
 
+def test_short_acronyms_in_capitals_can_be_doubtful() -> None:
+    assert all(is_doubt_candidate(word) for word in ["ID", "CRM", "(IVA)", "API,", "«QR»"])
+    # Una sola letra, o con minúsculas, sigue siendo corta.
+    assert not any(is_doubt_candidate(word) for word in ["O", "Y", "No", "Id", "es", "3D"])
+    words = [Word("El", 0, 1, 0.2), Word("CRM", 2, 3, 0.2), Word("no", 4, 5, 0.2)]
+    assert line_doubts(words, 0.5) == [[(3, 6)]]
+
+
 def test_corrected_words_lose_their_confidence() -> None:
     t = Transcript("es", "small", (Word("Hay", 0, 100, 0.9), Word("Sorsal", 200, 400, 0.2),
                                    Word("hoy.", 500, 600, 0.8)))

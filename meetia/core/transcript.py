@@ -108,7 +108,8 @@ def group_lines(words: Sequence[Word], gap_us: int = LINE_GAP_US,
 
 
 # Palabras que casi siempre están bien aunque Whisper dude de ellas: no se marcan como
-# dudosas. Además de estas, ninguna de 3 letras o menos («no», «y», «es», «voy»).
+# dudosas. Además de estas, ninguna de 3 letras o menos («no», «y», «es», «voy»), salvo
+# las siglas en mayúsculas («ID», «CRM»).
 DOUBT_MIN_LETTERS = 4
 COMMON_WORDS = frozenset("""
     unos unas
@@ -127,9 +128,12 @@ _EDGES = "¿?¡!.,;:«»\"'“”‘’…()[]-—"
 
 
 def is_doubt_candidate(text: str) -> bool:
-    """Si una palabra puede marcarse como dudosa: ni corta ni de las comunes."""
-    word = text.strip(_EDGES).lower()
-    return len(word) >= DOUBT_MIN_LETTERS and word not in COMMON_WORDS
+    """Si una palabra puede marcarse como dudosa: ni corta ni de las comunes. Las siglas
+    (dos o más letras, todas mayúsculas) sí, aunque sean cortas: Whisper suele errarlas."""
+    word = text.strip(_EDGES)
+    if len(word) >= 2 and word.isalpha() and word.isupper():
+        return True
+    return len(word) >= DOUBT_MIN_LETTERS and word.lower() not in COMMON_WORDS
 
 
 def line_doubts(words: Sequence[Word], threshold: float) -> list[list[tuple[int, int]]]:
