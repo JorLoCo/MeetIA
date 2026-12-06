@@ -9,8 +9,11 @@ from meetia.ai.extract import Point
 from meetia.core.transcript import Transcript, Word
 from meetia.store import (
     MeetingPlace,
+    free_place,
+    is_taken,
     load_points,
     load_transcript,
+    remove_files,
     save_points,
     save_transcript,
 )
@@ -134,3 +137,29 @@ def test_meeting_with_another_name_keeps_its_own_files(recording: Path, folder: 
         "lunes (2).meetia"]
     assert MeetingPlace.of_meeting_file(other.meeting_file) == other
     assert load_points(other, recording, "large-v3-turbo", "es") == POINTS
+
+
+def test_name_taken_by_another_recording(recording: Path, folder: Path, place: MeetingPlace,
+                                         tmp_path: Path) -> None:
+    assert not is_taken(place, recording)  # carpeta vacía
+    save_points(place, recording, TRANSCRIPT, "es", POINTS, "m")
+    assert not is_taken(place, recording)  # es la misma reunión: se reabre
+    other = tmp_path / "otra" / recording.name
+    other.parent.mkdir()
+    other.write_bytes(b"otra grabacion")
+    assert is_taken(place, other)
+    assert free_place(place, other) == MeetingPlace(folder, "reunión del lunes (2)")
+    save_transcript(free_place(place, other), other, TRANSCRIPT, "es")
+    # «(2)» ya es de la otra grabación: se le vuelve a proponer, y a la primera se le da «(3)».
+    assert free_place(place, other).name == "reunión del lunes (2)"
+    assert free_place(place, recording).name == "reunión del lunes (3)"
+    remove_files(place)
+    assert not is_taken(place, other)
+    assert sorted(f.name for f in folder.iterdir())[0].startswith("reunión del lunes (2)")
+
+
+def test_leftover_files_without_meetia_count_as_taken(recording: Path, folder: Path,
+                                                      place: MeetingPlace) -> None:
+    folder.mkdir()
+    place.transcript_file.write_text("de otra reunión", encoding="utf-8")
+    assert is_taken(place, recording)

@@ -121,6 +121,28 @@ def _new_meeting(path: Path, transcript: Transcript, language: str) -> dict:
             **transcript.to_dict()}
 
 
+def is_taken(place: MeetingPlace, path: Path) -> bool:
+    """Si en la carpeta ya hay archivos con ese nombre que no son de esta grabación."""
+    if not any(f.exists() for f in place.files):
+        return False
+    data = _read(place.meeting_file)
+    return data is None or data.get("recording") != _recording_key(path)
+
+
+def free_place(place: MeetingPlace, path: Path) -> MeetingPlace:
+    """El primer «<nombre> (2)», «(3)»… libre (o ya de esta grabación) en la misma carpeta."""
+    n = 2
+    while is_taken(candidate := MeetingPlace(place.folder, f"{place.name} ({n})"), path):
+        n += 1
+    return candidate
+
+
+def remove_files(place: MeetingPlace) -> None:
+    """Borra los archivos de la reunión con ese nombre (para reemplazarla)."""
+    for file in place.files:
+        file.unlink(missing_ok=True)
+
+
 def meeting_source(file: Path) -> tuple[Path, str] | None:
     """De un archivo ``.meetia``: la grabación y el idioma con que se transcribió."""
     data = _read(file)

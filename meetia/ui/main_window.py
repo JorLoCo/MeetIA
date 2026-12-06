@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
     QComboBox,
     QFileDialog,
     QHBoxLayout,
+    QInputDialog,
     QLabel,
     QListWidget,
     QListWidgetItem,
@@ -37,7 +38,17 @@ from meetia.media.transcribe import (
 )
 from meetia.export import EXPORT_FILTERS, export_points, export_target, meeting_info
 from meetia.settings import last_destination, remember_destination
-from meetia.store import MEETING_SUFFIX, MeetingPlace, load_points, meeting_source, save_points
+from meetia.store import (
+    MEETING_SUFFIX,
+    MeetingPlace,
+    clean_name,
+    free_place,
+    is_taken,
+    load_points,
+    meeting_source,
+    remove_files,
+    save_points,
+)
 from meetia.ui.cards import PointsView
 from meetia.ui.player import PlayerBar
 from meetia.ui.tasks import BackgroundTasks
@@ -62,7 +73,8 @@ QProgressBar::chunk { background: #4361ee; border-radius: 4px; }
 """
 
 
-NO_POINTS_YET = "Pulsa «Extraer puntos» para buscar los puntos importantes de la reunión."
+REPLACE, OTHER_NAME, CANCEL = "reemplazar", "otro nombre", "cancelar"
+NO_POINTS_YET ="Pulsa «Extraer puntos» para buscar los puntos importantes de la reunión."
 
 
 class _Progress(QObject):
@@ -190,6 +202,39 @@ class MainWindow(QMainWindow):
         remember_destination(folder)
         return folder
 
+    def ask_replace(self, place: MeetingPlace) -> str:
+        """Qué hacer si ya hay otra reunión con ese nombre: REPLACE, OTHER_NAME o CANCEL."""
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Icon.Question)
+        box.setWindowTitle("Ya hay una reunión con ese nombre")
+        box.setText(f"En «{place.folder}» ya hay archivos de otra reunión llamada «{place.name}».")
+        box.setInformativeText("¿Qué quieres hacer?")
+        replace = box.addButton("Reemplazar", QMessageBox.ButtonRole.DestructiveRole)
+        other = box.addButton("Guardar con otro nombre", QMessageBox.ButtonRole.AcceptRole)
+        cancel = box.addButton("Cancelar", QMessageBox.ButtonRole.RejectRole)
+        box.setDefaultButton(other)
+        box.setEscapeButton(cancel)
+        box.exec()
+        clicked = box.clickedButton()
+        return REPLACE if clicked is replace else OTHER_NAME if clicked is other else CANCEL
+
+    def resolve_place(self, place: MeetingPlace, path: Path) -> MeetingPlace | None:
+        """El lugar definitivo de la reunión, preguntando si su nombre ya lo usa otra."""
+        while is_taken(place, path):
+            answer = self.ask_replace(place)
+            if answer == REPLACE:
+                remove_files(place)
+                return place
+            if answer != OTHER_NAME:
+                return None
+            name, ok = QInputDialog.getText(self, "Guardar con otro nombre",
+                                            "Nombre para los archivos de esta reunión:",
+                                            text=free_place(place, path).name)
+            if not ok or not name.strip():
+                return None
+            place = MeetingPlace(place.folder, clean_name(name))
+        return place
+
     def open_meeting(self, file: Path) -> None:
         """Vuelve a abrir una reunión guardada: su grabación, en su carpeta y con su idioma."""
         source = meeting_source(file)
@@ -224,7 +269,9 @@ class MainWindow(QMainWindow):
                 destination = self.ask_destination(path)
                 if destination is None:
                     return
-            place = MeetingPlace.for_recording(destination, path)
+            place = self.resolve_place(MeetingPlace.for_recording(destination, path), path)
+            if place is None:
+                return
         self.cancel()
         self._path = path
         self.place = place

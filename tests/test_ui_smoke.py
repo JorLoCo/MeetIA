@@ -1,10 +1,12 @@
 """La ventana real (offscreen) con Whisper simulado."""
 
+import os
+import shutil
 import time
 from pathlib import Path
 
 import pytest
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QLabel
 
@@ -13,9 +15,9 @@ from meetia.ai.lmstudio import LLMCancelled, LLMError
 from meetia.core.transcript import Word
 from meetia.media import transcribe
 from meetia.media.tools import FFmpegTools, ToolCancelled
-from meetia.ui.cards import PointsView
 from meetia.store import MeetingPlace, save_transcript
-from meetia.ui.main_window import MainWindow
+from meetia.ui.cards import PointsView
+from meetia.ui.main_window import CANCEL, OTHER_NAME, REPLACE, MainWindow
 
 
 @pytest.fixture(scope="module")
@@ -219,6 +221,105 @@ def test_opening_the_meetia_file_reopens_the_meeting(
                     "place": MeetingPlace(destination, "reunión del lunes")}
     assert window.destination == destination and window.language.currentData() == "es"
     assert [r.text_label.text() for r in window.points.rows] == ["Usar Stripe"]
+    window.close()
+
+
+@pytest.fixture
+def same_name_elsewhere(app, tools: FFmpegTools, beeps: Path, destination: Path, tmp_path: Path,
+                        monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Deja en ``destination`` la reunión de ``beeps`` con puntos y devuelve otra grabación
+    distinta con el mismo nombre."""
+    monkeypatch.setattr("meetia.ui.main_window.transcribe_file",
+                        lambda *a, **k: transcribe.Transcript("es", "small", (Word("Hola.", 0, 1),)))
+    monkeypatch.setattr("meetia.ui.main_window.extract_points",
+                        lambda *a, **k: [Point("decisiones", "Usar Stripe", 0)])
+    window = MainWindow(tools)
+    window.open_path(beeps)
+    wait_until(app, lambda: window.transcript is not None)
+    window.start_extraction()
+    wait_until(app, lambda: window.points_found is not None)
+    window.close()
+    other = tmp_path / "otra carpeta" / beeps.name
+    other.parent.mkdir()
+    shutil.copy(beeps, other)  # mismo contenido, pero otra fecha: otra grabación
+    os.utime(other, ns=(1_000_000_000, 1_000_000_000))
+    return other
+
+
+def files_in(folder: Path) -> list[str]:
+    return sorted(f.name for f in folder.iterdir())
+
+
+ORIGINAL = ["reunión del lunes - puntos.html", "reunión del lunes - puntos.md",
+            "reunión del lunes - transcripción.txt", "reunión del lunes.meetia"]
+
+
+def test_same_recording_reopens_without_asking(app, tools: FFmpegTools, beeps: Path,
+                                               same_name_elsewhere: Path,
+                                               monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(MainWindow, "ask_replace", lambda self, place: pytest.fail("no debía preguntar"))
+    window = MainWindow(tools)
+    window.open_path(beeps)
+    wait_until(app, lambda: window.transcript is not None)
+    assert window.points_found == [Point("decisiones", "Usar Stripe", 0)]
+    window.close()
+
+
+def test_same_name_cancel_keeps_everything(app, tools: FFmpegTools, destination: Path,
+                                           same_name_elsewhere: Path,
+                                           monkeypatch: pytest.MonkeyPatch) -> None:
+    asked: list[MeetingPlace] = []
+    monkeypatch.setattr(MainWindow, "ask_replace", lambda self, place: asked.append(place) or CANCEL)
+    window = MainWindow(tools)
+    window.open_path(same_name_elsewhere)
+    assert asked == [MeetingPlace(destination, "reunión del lunes")]
+    assert window.place is None and files_in(destination) == ORIGINAL
+    window.close()
+
+
+def test_same_name_replace(app, tools: FFmpegTools, destination: Path, same_name_elsewhere: Path,
+                           monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(MainWindow, "ask_replace", lambda self, place: REPLACE)
+    window = MainWindow(tools)
+    window.open_path(same_name_elsewhere)
+    assert files_in(destination) == []  # lo de la otra reunión se quitó
+    assert window.place == MeetingPlace(destination, "reunión del lunes")
+    wait_until(app, lambda: window.transcript is not None)
+    assert window.points_found is None  # los puntos eran de la otra
+    window.close()
+
+
+def test_same_name_save_with_another_name(app, tools: FFmpegTools, destination: Path,
+                                          same_name_elsewhere: Path,
+                                          monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(MainWindow, "ask_replace", lambda self, place: OTHER_NAME)
+    suggested: list[str] = []
+    monkeypatch.setattr("meetia.ui.main_window.QInputDialog.getText",
+                        lambda parent, title, label, text: (suggested.append(text), (text, True))[1])
+    window = MainWindow(tools)
+    window.open_path(same_name_elsewhere)
+    assert suggested == ["reunión del lunes (2)"]
+    assert window.place == MeetingPlace(destination, "reunión del lunes (2)")
+    wait_until(app, lambda: window.transcript is not None)
+    window.start_extraction()
+    wait_until(app, lambda: window.points_found is not None)
+    assert files_in(destination) == sorted(ORIGINAL + [
+        "reunión del lunes (2) - puntos.html", "reunión del lunes (2) - puntos.md",
+        "reunión del lunes (2) - transcripción.txt", "reunión del lunes (2).meetia"])
+    window.close()
+
+
+def test_replace_question_buttons(app, tools: FFmpegTools, destination: Path) -> None:
+    window = MainWindow(tools)
+    place = MeetingPlace(destination, "reunión del lunes")
+    for label, expected in [("Reemplazar", REPLACE), ("Guardar con otro nombre", OTHER_NAME),
+                            ("Cancelar", CANCEL)]:
+        def click(label=label) -> None:
+            box = QApplication.activeModalWidget()
+            (button,) = [b for b in box.buttons() if b.text() == label]
+            button.click()
+        QTimer.singleShot(0, click)
+        assert window.ask_replace(place) == expected
     window.close()
 
 
