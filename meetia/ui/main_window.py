@@ -51,6 +51,8 @@ QPushButton#cancel { background: #ef476f; }
 QListWidget { background: white; border: 1px solid #dde1ee; border-radius: 8px; font-size: 14px; }
 QListWidget::item { padding: 6px; border-bottom: 1px solid #f0f1f6; }
 QTabWidget::pane { border: none; }
+QTabBar::tab { background: transparent; color: #6c7086; padding: 6px 14px; }
+QTabBar::tab:selected { color: #2b2d42; border-bottom: 2px solid #4361ee; }
 QListWidget::item:selected { background: #e7ecff; color: #2b2d42; }
 QProgressBar { border: none; background: #e4e7f2; border-radius: 4px; height: 8px; }
 QProgressBar::chunk { background: #4361ee; border-radius: 4px; }

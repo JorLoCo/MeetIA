@@ -6,6 +6,7 @@ import logging
 import sys
 from pathlib import Path
 
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from meetia.media.tools import FFmpegTools, ToolNotFoundError, find_tools
@@ -16,6 +17,9 @@ def main() -> int:
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
     app = QApplication(sys.argv)
     app.setApplicationName("MeetIA")
+    # La ventana tiene colores claros fijos: con Windows en modo oscuro, Qt pintaba
+    # en blanco el texto de etiquetas, pestañas y desplegables.
+    app.styleHints().setColorScheme(Qt.ColorScheme.Light)
 
     tools: FFmpegTools | None
     try:
