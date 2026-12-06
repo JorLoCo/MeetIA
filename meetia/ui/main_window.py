@@ -13,6 +13,7 @@ from PySide6.QtGui import QDragEnterEvent, QDropEvent, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QComboBox,
+    QDialog,
     QFileDialog,
     QHBoxLayout,
     QInputDialog,
@@ -72,6 +73,7 @@ from meetia.store import (
     save_points,
 )
 from meetia.ui.cards import PointsView
+from meetia.ui.editors import DELETE, PointEditor
 from meetia.ui.player import PlayerBar
 from meetia.ui.tasks import BackgroundTasks
 from meetia.ui.transcript_view import DOUBTS_ROLE, LineDelegate
@@ -607,10 +609,12 @@ class MainWindow(QMainWindow):
         index = self._index_of(point)
         if index is None:
             return
-        text, ok = QInputDialog.getText(self, "Corregir el punto", "Texto del punto:", text=point.text)
-        text = " ".join(text.split())
-        if ok and text and text != point.text:
-            self._change_point(index, dataclasses.replace(point, text=text), "Punto corregido")
+        dialog = PointEditor(point, self.player.play_from, self)
+        code = dialog.exec()
+        if code == DELETE:
+            self._change_point(index, None, "Punto borrado")
+        elif code == QDialog.DialogCode.Accepted and dialog.edited() != point:
+            self._change_point(index, dialog.edited(), "Punto corregido")
 
     def move_point(self, point: Point, category: str) -> None:
         index = self._index_of(point)
@@ -662,7 +666,7 @@ class MainWindow(QMainWindow):
     def _point_tooltip(self, start_us: int) -> str:
         """Lo que se dijo en la transcripción alrededor del minuto del punto."""
         tip = (f"<b>Clic para escuchar desde {format_time(start_us)}</b><br>"
-               "Clic derecho para corregirlo, cambiarlo de apartado o borrarlo")
+               "Doble clic para corregirlo · clic derecho para más opciones")
         index = line_at(self._transcript_lines, start_us)
         if index is None:
             return tip

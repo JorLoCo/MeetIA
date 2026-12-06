@@ -1,5 +1,6 @@
-"""Puntos de la reunión en tarjetas de colores, una por apartado; clic para escucharlos y
-clic derecho para corregirlos, cambiarlos de apartado o borrarlos."""
+"""Puntos de la reunión en tarjetas de colores, una por apartado; clic para escucharlos,
+doble clic para corregirlos y clic derecho para corregirlos, cambiarlos de apartado o
+borrarlos."""
 
 from __future__ import annotations
 
@@ -13,7 +14,7 @@ from meetia.ai.extract import CATEGORIES, MAIN, Category, Point, sections
 from meetia.core.colors import COLORS, TEXT_COLOR
 from meetia.core.transcript import format_time
 
-EDIT_TEXT = "Corregir el texto…"
+EDIT_TEXT = "Corregir…"
 MOVE_TO = "Cambiar de apartado"
 DELETE = "Borrar el punto…"
 
@@ -50,6 +51,11 @@ class PointRow(QFrame):
         if event.button() == Qt.MouseButton.LeftButton and self.rect().contains(event.position().toPoint()):
             self.clicked.emit(self.point.start_us)
         super().mouseReleaseEvent(event)
+
+    def mouseDoubleClickEvent(self, event: QMouseEvent) -> None:  # noqa: N802
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.edit_requested.emit(self.point)
+        super().mouseDoubleClickEvent(event)
 
     def menu(self) -> QMenu:
         """Lo que se puede hacer con el punto: corregirlo, cambiarlo de apartado o borrarlo."""
@@ -126,9 +132,12 @@ class PointsView(QScrollArea):
             card = CategoryCard(category, items)
             for row in card.rows:
                 row.clicked.connect(self.play_requested.emit)
-                row.edit_requested.connect(self.edit_requested.emit)
-                row.move_requested.connect(self.move_requested.emit)
-                row.delete_requested.connect(self.delete_requested.emit)
+                # En cola: corregir vuelve a crear las tarjetas, y la fila (con su menú) no
+                # puede borrarse mientras atiende su clic.
+                queued = Qt.ConnectionType.QueuedConnection
+                row.edit_requested.connect(self.edit_requested.emit, queued)
+                row.move_requested.connect(self.move_requested.emit, queued)
+                row.delete_requested.connect(self.delete_requested.emit, queued)
             self.cards.append(card)
             if category is MAIN:  # a todo el ancho, encima de las columnas
                 outer.addWidget(card)

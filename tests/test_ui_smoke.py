@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QLabel, QMessageBox
+from PySide6.QtWidgets import QApplication, QDialog, QLabel, QMessageBox
 
 from meetia.ai.extract import Point
 from meetia.ai.lmstudio import LLMCancelled, LLMError
@@ -19,6 +19,8 @@ from meetia.media.tools import FFmpegTools, ToolCancelled
 from meetia.recycle import RecycleError
 from meetia.store import MeetingPlace, load_points, load_transcript, save_transcript
 from meetia.ui.cards import DELETE, EDIT_TEXT, MOVE_TO, PointsView
+from meetia.ui.editors import DELETE as EDITOR_DELETE
+from meetia.ui.editors import PointEditor
 from meetia.ui.main_window import CANCEL, OTHER_NAME, REPLACE, MainWindow
 from meetia.ui.player import PlayerBar
 from meetia.ui.transcript_view import DOUBTS_ROLE
@@ -238,22 +240,76 @@ def test_points_can_be_corrected_moved_and_deleted(app, tools: FFmpegTools, beep
         menus.append(row.menu())
         return next(a for a in menus[-1].actions() if a.text() == text)
 
-    # Corregir desde «Lo principal»: cambia también en su apartado.
+    def choose(row, text: str) -> None:
+        """Elige una opción del menú de clic derecho y deja que la ventana la atienda."""
+        action(row, text).trigger()
+        app.processEvents()
+
+    # Corregir desde «Lo principal» con doble clic: cambia también en su apartado.
     main_row = window.points.rows[0]
-    assert "Clic derecho para corregirlo" in main_row.toolTip()
-    monkeypatch.setattr("meetia.ui.main_window.QInputDialog.getText",
-                        lambda parent, title, label, text: ("  Enviar el  presupuesto final ", True))
-    action(main_row, EDIT_TEXT).trigger()
+    assert "Doble clic para corregirlo" in main_row.toolTip()
+    seen = []
+
+    def edit_text(dialog) -> int:
+        seen.append((dialog.text.toPlainText(), dialog.category.currentData(), dialog.main.isChecked()))
+        dialog.text.setPlainText("  Enviar el  presupuesto final ")
+        return QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(PointEditor, "exec", edit_text)
+    window.show()
+    app.processEvents()
+    QTest.mouseDClick(main_row, Qt.MouseButton.LeftButton)
+    app.processEvents()
+    assert seen == [("Enviar el presupuesto", "tareas", True)]
     assert window.status.text() == "Punto corregido"
     assert [r.text_label.text() for r in window.points.rows] == [
         "Enviar el presupuesto final", "Pagos con tarjeta",
         "Enviar el presupuesto final", "Revisar los textos"]
+
+    # Cancelar o guardar sin cambios no cambia nada.
+    monkeypatch.setattr(PointEditor, "exec", lambda dialog: QDialog.DialogCode.Rejected)
+    choose(window.points.rows[1], EDIT_TEXT)
+    monkeypatch.setattr(PointEditor, "exec", lambda dialog: QDialog.DialogCode.Accepted)
+    choose(window.points.rows[1], EDIT_TEXT)
+    assert window.status.text() == "Punto corregido"
+    assert window.points_found[2] == Point("ideas", "Pagos con tarjeta", 120_000_000)
+
+    # Desde el editor: otro apartado y fuera de «Lo principal».
+    def move_out(dialog) -> int:
+        dialog.category.setCurrentIndex(dialog.category.findData("decisiones"))
+        dialog.main.setChecked(False)
+        return QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(PointEditor, "exec", move_out)
+    choose(window.points.rows[0], EDIT_TEXT)
+    assert [c.title.text() for c in window.points.cards] == [
+        "Ideas (1)", "Decisiones (1)", "Tareas (1)"]
+    monkeypatch.setattr(PointEditor, "exec", lambda dialog: dialog.main.setChecked(True)
+                        or QDialog.DialogCode.Accepted)
+    choose(window.points.cards[1].rows[0], EDIT_TEXT)
+    assert window.points.cards[0].title.text() == "Lo principal (1)"
+
+    # Borrar desde el editor.
+    monkeypatch.setattr(PointEditor, "exec", lambda dialog: EDITOR_DELETE)
+    window.points_found.append(Point("dudas", "Punto de sobra", 5_000_000))
+    window.show_points(window.points_found)
+    choose(next(r for r in window.points.rows if r.point.text == "Punto de sobra"), EDIT_TEXT)
+    assert window.status.text() == "Punto borrado"
+    assert "Punto de sobra" not in [p.text for p in window.points_found]
+
+    def back_to_tasks(dialog) -> int:
+        dialog.category.setCurrentIndex(dialog.category.findData("tareas"))
+        return QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(PointEditor, "exec", back_to_tasks)
+    choose(next(r for r in window.points.rows if r.point.category == "decisiones"), EDIT_TEXT)
 
     # Cambiar de apartado: el actual no se puede elegir.
     ideas_row = window.points.rows[1]
     move = action(ideas_row, MOVE_TO).menu()
     assert not next(a for a in move.actions() if a.text() == "Ideas").isEnabled()
     next(a for a in move.actions() if a.text() == "Requerimientos").trigger()
+    app.processEvents()
     assert window.status.text() == "Punto pasado a «Requerimientos»"
     assert [c.title.text() for c in window.points.cards] == [
         "Lo principal (1)", "Requerimientos (1)", "Tareas (2)"]
@@ -261,9 +317,9 @@ def test_points_can_be_corrected_moved_and_deleted(app, tools: FFmpegTools, beep
     # Borrar pide confirmación.
     answers = iter([QMessageBox.StandardButton.No, QMessageBox.StandardButton.Yes])
     monkeypatch.setattr("meetia.ui.main_window.QMessageBox.question", lambda *a: next(answers))
-    action(window.points.rows[-1], DELETE).trigger()
+    choose(window.points.rows[-1], DELETE)
     assert len(window.points_found) == 3
-    action(window.points.rows[-1], DELETE).trigger()
+    choose(window.points.rows[-1], DELETE)
     assert window.status.text() == "Punto borrado"
     assert [p.text for p in window.points_found] == ["Enviar el presupuesto final", "Pagos con tarjeta"]
     markdown = (destination / "reunión del lunes - puntos.md").read_text(encoding="utf-8")
