@@ -1,0 +1,37 @@
+"""Punto de entrada: python app.py [grabación]"""
+
+from __future__ import annotations
+
+import logging
+import sys
+from pathlib import Path
+
+from PySide6.QtWidgets import QApplication, QMessageBox
+
+from meetia.media.tools import FFmpegTools, ToolNotFoundError, find_tools
+from meetia.ui.main_window import MainWindow
+
+
+def main() -> int:
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
+    app = QApplication(sys.argv)
+    app.setApplicationName("MeetIA")
+
+    tools: FFmpegTools | None
+    try:
+        tools = find_tools()
+        tools_error = None
+    except ToolNotFoundError as exc:
+        tools, tools_error = None, str(exc)
+
+    window = MainWindow(tools)
+    window.show()
+    if tools_error:
+        QMessageBox.warning(window, "FFmpeg no disponible", tools_error)
+    if len(sys.argv) > 1:
+        window.open_path(Path(sys.argv[1]))
+    return app.exec()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

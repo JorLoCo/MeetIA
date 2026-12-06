@@ -1,0 +1,9 @@
+[project]
+name = "meetia"
+version = "0.1.0"
+description = "Transcribe reuniones y extrae sus puntos importantes (local)"
+requires-python = ">=3.13"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

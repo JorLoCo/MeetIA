@@ -1,0 +1,6 @@
+# Las mismas dependencias que PromptCut: se usa su entorno (.venv) y no hace falta instalar nada.
+PySide6==6.12.0
+faster-whisper==1.2.1
+nvidia-cublas-cu12==12.9.2.10
+nvidia-cudnn-cu12==9.27.0.42
+pytest==9.1.1

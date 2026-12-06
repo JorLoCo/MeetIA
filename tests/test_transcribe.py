@@ -1,0 +1,74 @@
+"""Extracción de audio, guardado de transcripciones y elección de dispositivo (sin cargar Whisper)."""
+
+import json
+import threading
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from meetia.core.transcript import Word
+from meetia.media import transcribe
+from meetia.media.tools import FFmpegTools
+from meetia.media.transcribe import (
+    SAMPLE_RATE,
+    TranscriptionError,
+    WhisperConfig,
+    decode_audio,
+    transcribe_file,
+)
+
+
+def test_decoded_audio(tools: FFmpegTools, beeps: Path) -> None:
+    audio = decode_audio(tools.ffmpeg, beeps)
+    assert audio.dtype == np.float32 and abs(len(audio) / SAMPLE_RATE - 3) < 0.05
+
+
+def test_file_without_audio_gives_clear_error(tools: FFmpegTools, silent_video: Path) -> None:
+    with pytest.raises(TranscriptionError, match="no tiene audio"):
+        decode_audio(tools.ffmpeg, silent_video)
+
+
+@pytest.fixture
+def fake_whisper(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(transcribe, "whisper_available", lambda: True)
+    monkeypatch.setattr(transcribe, "_expose_cuda_dlls", lambda: None)
+    monkeypatch.setattr(transcribe, "_cuda_device_count", lambda: 1)
+    calls: list[str] = []
+    state = {"cuda_fails": False}
+
+    def run(audio, model, device, language, duration_s, cancel, on_progress):
+        calls.append(f"{device}:{model}:{language}")
+        if device == "cuda" and state["cuda_fails"]:
+            raise RuntimeError("Library cublas64_12.dll is not found")
+        on_progress(1.0)
+        return "es", [Word("hola", 1_000_000, 1_400_000)]
+
+    monkeypatch.setattr(transcribe, "_run_whisper", run)
+    return calls, state
+
+
+def test_transcript_is_stored_with_recording_name(tools: FFmpegTools, beeps: Path, fake_whisper,
+                                                  data_dir: Path) -> None:
+    calls, _ = fake_whisper
+    first = transcribe_file(tools.ffmpeg, beeps, WhisperConfig(), threading.Event())
+    assert first.words == (Word("hola", 1_000_000, 1_400_000),) and first.model == "large-v3-turbo"
+    (stored,) = (data_dir / "transcripciones").glob("*.json")
+    assert stored.name.startswith("reunión del lunes-")
+    assert json.loads(stored.read_text(encoding="utf-8"))["source"] == str(beeps.resolve())
+    # La segunda vez se lee de disco, sin Whisper.
+    assert transcribe_file(tools.ffmpeg, beeps, WhisperConfig(), threading.Event()) == first
+    assert calls == ["cuda:large-v3-turbo:es"]
+    # Otro idioma es otra transcripción.
+    transcribe_file(tools.ffmpeg, beeps, WhisperConfig(language="auto"), threading.Event())
+    assert calls[-1] == "cuda:large-v3-turbo:auto"
+
+
+def test_gpu_failure_falls_back_to_cpu(tools: FFmpegTools, beeps: Path, fake_whisper) -> None:
+    calls, state = fake_whisper
+    state["cuda_fails"] = True
+    result = transcribe_file(tools.ffmpeg, beeps, WhisperConfig(), threading.Event())
+    assert calls == ["cuda:large-v3-turbo:es", "cpu:small:es"] and result.model == "small"
+    with pytest.raises(TranscriptionError, match="cublas"):
+        transcribe_file(tools.ffmpeg, beeps, WhisperConfig(device="cuda", language="en"),
+                        threading.Event())
