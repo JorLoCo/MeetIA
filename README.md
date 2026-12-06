@@ -7,6 +7,13 @@ App de escritorio para Windows que transcribe grabaciones de reuniones de forma 
 - Abre una grabación de audio o video (MP3, WAV, M4A, OGG, FLAC, MP4, MKV, MOV, WEBM…) con el
   botón «Abrir grabación…» o arrastrándola a la ventana, y pide la carpeta de destino donde
   quedará todo lo de esa reunión (empieza en la última que se usó).
+- Una reunión grabada en varios archivos se trata como una sola: se pueden elegir o arrastrar
+  todas sus partes juntas (se ordenan por la hora de inicio que OBS pone en el nombre o, si no
+  la tiene, por la fecha del archivo). Al abrir una de las partes, si en la misma carpeta hay
+  otras grabadas justo antes o justo después (menos de 15 minutos entre el final de una y el
+  inicio de la siguiente), sugiere abrir la reunión completa. Los minutos van corridos, un clic
+  en una frase o en un punto reproduce la parte y el momento que tocan, y no se crea ningún
+  audio ni video unido. Los resultados llevan el nombre de la primera parte.
 - La transcribe con Whisper (faster-whisper) en segundo plano, con barra de progreso y botón
   para cancelar. En una GPU NVIDIA usa `large-v3-turbo`; si la GPU falla, `small` en la CPU.
 - Muestra la transcripción en frases, cada una con el minuto en que se dijo.
@@ -64,6 +71,7 @@ meetia/ai/extract.py       apartados, trozos y unión de los puntos
 meetia/core/transcript.py  palabras, frases y formato de tiempo
 meetia/media/tools.py      localización y ejecución de FFmpeg (de PromptCut)
 meetia/media/transcribe.py Whisper: audio con FFmpeg y GPU/CPU
+meetia/media/parts.py      partes de una grabación: orden y cuáles van antes y después
 meetia/store.py            reunión guardada en su carpeta (.meetia, transcripción y puntos)
 meetia/settings.py         última carpeta de destino
 meetia/recycle.py          enviar archivos a la Papelera de reciclaje
