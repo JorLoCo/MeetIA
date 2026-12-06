@@ -87,8 +87,11 @@ class PointEditor(QDialog):
 
         buttons = QDialogButtonBox()
         self.save_button = buttons.addButton("Guardar", QDialogButtonBox.ButtonRole.AcceptRole)
-        self.delete_button = buttons.addButton("Borrar el punto", QDialogButtonBox.ButtonRole.DestructiveRole)
         cancel = buttons.addButton("Cancelar", QDialogButtonBox.ButtonRole.RejectRole)
+        # Aparte, a la izquierda: que no se confunda con «Guardar».
+        self.delete_button = QPushButton("Borrar el punto")
+        self.delete_button.setAutoDefault(False)
+        self.delete_button.setStyleSheet(f"color: {DOUBT_COLOR};")
         self.save_button.clicked.connect(self._save)
         self.delete_button.clicked.connect(lambda: self.done(DELETE))
         cancel.clicked.connect(self.reject)
@@ -99,7 +102,11 @@ class PointEditor(QDialog):
         layout = QVBoxLayout(self)
         layout.addWidget(_listen_button(point.start_us, on_listen), 0, Qt.AlignmentFlag.AlignLeft)
         layout.addLayout(form)
-        layout.addWidget(buttons)
+        bottom = QHBoxLayout()
+        bottom.addWidget(self.delete_button)
+        bottom.addStretch(1)
+        bottom.addWidget(buttons)
+        layout.addLayout(bottom)
 
     def _save(self) -> None:
         if clean(self.text.toPlainText()):
