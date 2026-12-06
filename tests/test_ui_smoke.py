@@ -6,6 +6,8 @@ from pathlib import Path
 import pytest
 from PySide6.QtWidgets import QApplication
 
+from meetia.ai.extract import Point
+from meetia.ai.lmstudio import LLMCancelled, LLMError
 from meetia.core.transcript import Word
 from meetia.media import transcribe
 from meetia.media.tools import FFmpegTools, ToolCancelled
@@ -43,6 +45,67 @@ def test_open_transcribes_and_lists_lines(app, tools: FFmpegTools, beeps: Path,
     texts = [window.lines.item(i).text() for i in range(window.lines.count())]
     assert texts == ["0:00    Hola.", "0:02    Necesitamos el reporte"]
     assert "2 frases" in window.status.text() and not window.cancel_button.isEnabled()
+    window.close()
+
+
+def test_extract_points_lists_them_by_category(app, tools: FFmpegTools, beeps: Path,
+                                               monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("meetia.ui.main_window.transcribe_file",
+                        lambda *a, **k: transcribe.Transcript("es", "small", (
+                            Word("Hay", 0, 300_000), Word("que", 350_000, 500_000),
+                            Word("entregarlo.", 550_000, 900_000))))
+    seen = {}
+
+    def fake(lines, config, cancel, on_progress, on_status):
+        seen["lines"] = lines
+        on_status("Buscando puntos importantes (parte 1 de 1)…")
+        return [Point("decisiones", "Se entrega el viernes", 0),
+                Point("tareas", "Preparar la entrega", 0),
+                Point("tareas", "Revisar los textos", 65_000_000)]
+
+    monkeypatch.setattr("meetia.ui.main_window.extract_points", fake)
+    window = MainWindow(tools)
+    assert not window.extract_button.isEnabled()
+    window.open_path(beeps)
+    wait_until(app, lambda: window.transcript is not None)
+    assert window.extract_button.isEnabled()
+    window.start_extraction()
+    assert not window.extract_button.isEnabled()
+    wait_until(app, lambda: window.points_found is not None)
+    texts = [window.points.item(i).text() for i in range(window.points.count())]
+    assert texts == ["Decisiones (1)", "0:00    Se entrega el viernes",
+                     "Tareas (2)", "0:00    Preparar la entrega", "1:05    Revisar los textos"]
+    assert [l.text for l in seen["lines"]] == ["Hay que entregarlo."]
+    assert window.tabs.currentWidget() is window.points
+    assert window.status.text() == "3 puntos importantes" and window.extract_button.isEnabled()
+    window.close()
+
+
+def test_extraction_error_and_cancel(app, tools: FFmpegTools, beeps: Path,
+                                     monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("meetia.ui.main_window.transcribe_file",
+                        lambda *a, **k: transcribe.Transcript("es", "small", (Word("Hola.", 0, 1),)))
+    monkeypatch.setattr("meetia.ui.main_window.QMessageBox.warning", lambda *a: None)
+
+    def fails(lines, config, cancel, on_progress, on_status):
+        raise LLMError("No se pudo conectar con LM Studio")
+
+    def slow(lines, config, cancel, on_progress, on_status):
+        while not cancel.is_set():
+            time.sleep(0.01)
+        raise LLMCancelled("Cancelado")
+
+    window = MainWindow(tools)
+    window.open_path(beeps)
+    wait_until(app, lambda: window.transcript is not None)
+    monkeypatch.setattr("meetia.ui.main_window.extract_points", fails)
+    window.start_extraction()
+    wait_until(app, lambda: window.status.text() == "No se pudieron extraer los puntos")
+    assert window.extract_button.isEnabled()
+    monkeypatch.setattr("meetia.ui.main_window.extract_points", slow)
+    window.start_extraction()
+    window.cancel()
+    assert window.status.text() == "Extracción cancelada" and window.points_found is None
     window.close()
 
 

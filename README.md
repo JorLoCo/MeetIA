@@ -13,6 +13,10 @@ App de escritorio para Windows que transcribe grabaciones de reuniones de forma 
 - Guarda cada transcripción en `Documentos\MeetIA\transcripciones`, con el nombre de la
   grabación delante. Al volver a abrir la misma grabación se carga al momento, sin
   transcribirla otra vez. No se borran solas.
+- Con «Extraer puntos», un modelo local de LM Studio (`qwen2.5-7b-instruct`) lee la
+  transcripción y la ordena en requerimientos, advertencias, ideas, arreglos, decisiones,
+  tareas, fechas y plazos, y dudas sin resolver, cada punto con el minuto en que se dijo. Las
+  reuniones largas se leen por partes y se quitan los puntos repetidos.
 
 ## Requisitos
 
@@ -20,9 +24,12 @@ App de escritorio para Windows que transcribe grabaciones de reuniones de forma 
 - FFmpeg en el `PATH` (o su ruta en la variable `MEETIA_FFMPEG`).
 - Las mismas dependencias que PromptCut (`requirements.txt`). MeetIA usa el entorno de Python
   de PromptCut, así que no hay que instalar nada más.
+- Para extraer los puntos: LM Studio con el servidor local iniciado (`http://localhost:1234`)
+  y el modelo `qwen2.5-7b-instruct` descargado.
 
 Variables opcionales: `MEETIA_WHISPER_DEVICE` (`auto`, `cuda`, `cpu`),
-`MEETIA_WHISPER_GPU_MODEL`, `MEETIA_WHISPER_CPU_MODEL` y `MEETIA_DATA` (otra carpeta de datos).
+`MEETIA_WHISPER_GPU_MODEL`, `MEETIA_WHISPER_CPU_MODEL`, `MEETIA_DATA` (otra carpeta de datos),
+`MEETIA_LLM_URL` y `MEETIA_LLM_MODEL`.
 
 ## Uso
 
@@ -36,13 +43,15 @@ Variables opcionales: `MEETIA_WHISPER_DEVICE` (`auto`, `cuda`, `cpu`),
 ..\PromptCut\.venv\Scripts\python -m pytest
 ```
 
-Las pruebas generan audio sintético con FFmpeg en una carpeta temporal y simulan Whisper: no
+Las pruebas generan audio sintético con FFmpeg en una carpeta temporal y simulan Whisper y LM Studio: no
 cargan el modelo ni escriben en `Documentos\MeetIA`.
 
 ## Estructura
 
 ```
 app.py                     punto de entrada
+meetia/ai/lmstudio.py      cliente de LM Studio (de PromptCut)
+meetia/ai/extract.py       apartados, trozos y unión de los puntos
 meetia/core/transcript.py  palabras, frases y formato de tiempo
 meetia/media/tools.py      localización y ejecución de FFmpeg (de PromptCut)
 meetia/media/transcribe.py Whisper: audio con FFmpeg, GPU/CPU y transcripciones guardadas

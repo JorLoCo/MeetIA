@@ -1,4 +1,4 @@
-"""Ventana principal: abrir una grabación, transcribirla y ver las frases."""
+"""Ventana principal: abrir una grabación, transcribirla, ver las frases y sus puntos importantes."""
 
 from __future__ import annotations
 
@@ -19,10 +19,13 @@ from PySide6.QtWidgets import (
     QProgressBar,
     QPushButton,
     QStackedWidget,
+    QTabWidget,
     QVBoxLayout,
     QWidget,
 )
 
+from meetia.ai.extract import CATEGORIES, Point, extract_points
+from meetia.ai.lmstudio import LLMCancelled, LLMConfig, LLMError
 from meetia.core.transcript import Transcript, format_time, group_lines
 from meetia.media.tools import FFmpegTools, ToolCancelled
 from meetia.media.transcribe import (
@@ -44,6 +47,7 @@ QPushButton:disabled { background: #b8c0e8; }
 QPushButton#cancel { background: #ef476f; }
 QListWidget { background: white; border: 1px solid #dde1ee; border-radius: 8px; font-size: 14px; }
 QListWidget::item { padding: 6px; border-bottom: 1px solid #f0f1f6; }
+QTabWidget::pane { border: none; }
 QListWidget::item:selected { background: #e7ecff; color: #2b2d42; }
 QProgressBar { border: none; background: #e4e7f2; border-radius: 4px; height: 8px; }
 QProgressBar::chunk { background: #4361ee; border-radius: 4px; }
@@ -66,6 +70,8 @@ class MainWindow(QMainWindow):
         self._job_id = 0
         self._path: Path | None = None
         self.transcript: Transcript | None = None
+        self.points_found: list[Point] | None = None
+        self._cancelled_text = ""
 
         self.setWindowTitle("MeetIA")
         self.resize(900, 650)
@@ -76,6 +82,9 @@ class MainWindow(QMainWindow):
         title.setObjectName("title")
         self.open_button = QPushButton("Abrir grabación…")
         self.open_button.clicked.connect(self.choose_file)
+        self.extract_button = QPushButton("Extraer puntos")
+        self.extract_button.setToolTip("Busca con LM Studio requerimientos, tareas, decisiones…")
+        self.extract_button.clicked.connect(self.start_extraction)
         self.language = QComboBox()
         for code, name in LANGUAGES.items():
             self.language.addItem(name, code)
@@ -85,6 +94,7 @@ class MainWindow(QMainWindow):
         top.addWidget(QLabel("Idioma:"))
         top.addWidget(self.language)
         top.addWidget(self.open_button)
+        top.addWidget(self.extract_button)
 
         self.status = QLabel("")
         self.status.setObjectName("status")
@@ -105,9 +115,14 @@ class MainWindow(QMainWindow):
         hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.lines = QListWidget()
         self.lines.setWordWrap(True)
+        self.points = QListWidget()
+        self.points.setWordWrap(True)
+        self.tabs = QTabWidget()
+        self.tabs.addTab(self.lines, "Transcripción")
+        self.tabs.addTab(self.points, "Puntos")
         self.stack = QStackedWidget()
         self.stack.addWidget(hint)
-        self.stack.addWidget(self.lines)
+        self.stack.addWidget(self.tabs)
 
         layout = QVBoxLayout()
         layout.setContentsMargins(16, 12, 16, 16)
@@ -150,7 +165,10 @@ class MainWindow(QMainWindow):
         self.cancel()
         self._path = path
         self.transcript = None
+        self.points_found = None
         self.lines.clear()
+        self.points.clear()
+        self.tabs.setCurrentWidget(self.lines)
         self.stack.setCurrentIndex(0)
         self.setWindowTitle(f"MeetIA — {path.name}")
         self._start_transcription(path)
@@ -163,6 +181,7 @@ class MainWindow(QMainWindow):
         job_id = self._job_id
         cancel = threading.Event()
         self._job_cancel = cancel
+        self._cancelled_text = "Transcripción cancelada"
         config = WhisperConfig.from_env(self.language.currentData())
         ffmpeg = self._tools.ffmpeg
         signals = self._signals
@@ -186,8 +205,8 @@ class MainWindow(QMainWindow):
     def _transcribed(self, job_id: int, transcript: Transcript) -> None:
         if job_id != self._job_id:
             return
-        self._set_busy(False)
         self.transcript = transcript
+        self._set_busy(False)
         self.show_transcript(transcript)
 
     def _failed(self, job_id: int, exc: Exception) -> None:
@@ -215,13 +234,83 @@ class MainWindow(QMainWindow):
             self.status.setText(f"{len(lines)} frases · {format_time(transcript.duration_us)} "
                                 f"· {transcript.model}")
 
+    # --- Puntos importantes ---------------------------------------------------------
+
+    def start_extraction(self) -> None:
+        if self.transcript is None or self.transcript.is_empty:
+            return
+        self.cancel()
+        self._job_id += 1
+        job_id = self._job_id
+        cancel = threading.Event()
+        self._job_cancel = cancel
+        self._cancelled_text = "Extracción cancelada"
+        lines = group_lines(self.transcript.words)
+        config = LLMConfig.from_env()
+        signals = self._signals
+        self.progress.setValue(0)
+        self.status.setText("Conectando con LM Studio…")
+        self._set_busy(True)
+
+        def work(_app_cancel: threading.Event) -> list[Point]:
+            # Al cerrar la ventana se activa ``cancel`` (closeEvent).
+            return extract_points(lines, config, cancel, on_progress=signals.progress.emit,
+                                  on_status=signals.status.emit)
+
+        self._tasks.submit(work,
+                           lambda result: self._extracted(job_id, result),
+                           lambda exc: self._extraction_failed(job_id, exc))
+
+    def _extracted(self, job_id: int, points: list[Point]) -> None:
+        if job_id != self._job_id:
+            return
+        self._set_busy(False)
+        self.points_found = points
+        self.show_points(points)
+
+    def _extraction_failed(self, job_id: int, exc: Exception) -> None:
+        if job_id != self._job_id:
+            return
+        self._set_busy(False)
+        if isinstance(exc, LLMCancelled):
+            self.status.setText("Extracción cancelada")
+            return
+        self.status.setText("No se pudieron extraer los puntos")
+        message = str(exc) if isinstance(exc, LLMError) else f"Error inesperado: {exc}"
+        QMessageBox.warning(self, "No se pudieron extraer los puntos", message)
+
+    def show_points(self, points: list[Point]) -> None:
+        self.points.clear()
+        for category in CATEGORIES:
+            items = [p for p in points if p.category == category.key]
+            if not items:
+                continue
+            header = QListWidgetItem(f"{category.label} ({len(items)})")
+            font = header.font()
+            font.setBold(True)
+            header.setFont(font)
+            header.setFlags(Qt.ItemFlag.ItemIsEnabled)
+            self.points.addItem(header)
+            for point in items:
+                item = QListWidgetItem(f"{format_time(point.start_us)}    {point.text}")
+                item.setData(Qt.ItemDataRole.UserRole, point.start_us)
+                self.points.addItem(item)
+        if points:
+            self.status.setText(f"{len(points)} puntos importantes")
+        else:
+            empty = QListWidgetItem("No se encontraron puntos importantes en la reunión.")
+            empty.setFlags(Qt.ItemFlag.ItemIsEnabled)
+            self.points.addItem(empty)
+            self.status.setText("No se encontraron puntos importantes")
+        self.tabs.setCurrentWidget(self.points)
+
     def cancel(self) -> None:
         if self._job_cancel is not None:
             self._job_cancel.set()
             self._job_cancel = None
         self._job_id += 1  # se ignora lo que llegue del trabajo anterior
         if self.cancel_button.isEnabled():
-            self.status.setText("Transcripción cancelada")
+            self.status.setText(self._cancelled_text)
         self._set_busy(False)
 
     def _set_busy(self, busy: bool) -> None:
@@ -229,6 +318,8 @@ class MainWindow(QMainWindow):
         self.cancel_button.setVisible(busy)
         self.cancel_button.setEnabled(busy)
         self.language.setEnabled(not busy)
+        has_text = self.transcript is not None and not self.transcript.is_empty
+        self.extract_button.setEnabled(not busy and has_text)
 
     def closeEvent(self, event) -> None:  # noqa: N802
         if self._job_cancel is not None:

@@ -1,0 +1,183 @@
+"""Extracción de puntos con el modelo simulado (sin LM Studio)."""
+
+import threading
+
+import pytest
+
+from meetia.ai import extract
+from meetia.ai.extract import (
+    CATEGORIES,
+    CHARS_PER_TOKEN,
+    CHUNK_CHARS,
+    CONTEXT_TOKENS,
+    OUTPUT_TOKENS,
+    SCHEMA,
+    SYSTEM_PROMPT,
+    TEMPLATE_TOKENS,
+    USER_PREFIX,
+    Point,
+    extract_points,
+    format_chunk,
+    locate,
+    merge_points,
+    parse_answer,
+    parse_time,
+    split_chunks,
+)
+from meetia.ai.lmstudio import LLMCancelled, LLMConfig, LLMTruncated
+from meetia.core.transcript import Line
+
+S = 1_000_000
+DISTINCT = ["Migrar la base de datos", "Cambiar el color del logo", "Contratar un diseñador",
+            "Publicar la versión beta", "Comprar más servidores", "Traducir la web al inglés"]
+CONFIG = LLMConfig(base_url="http://127.0.0.1:9/v1", model="m")
+
+
+def line(second: int, text: str = "texto de relleno") -> Line:
+    return Line(second * S, second * S + S // 2, text)
+
+
+def test_prompt_and_chunk_fit_the_context() -> None:
+    prompt_chars = len(SYSTEM_PROMPT) + len(USER_PREFIX) + CHUNK_CHARS
+    assert prompt_chars / CHARS_PER_TOKEN + OUTPUT_TOKENS + TEMPLATE_TOKENS <= CONTEXT_TOKENS
+
+
+def test_schema_asks_for_every_category() -> None:
+    keys = [c.key for c in CATEGORIES]
+    assert SCHEMA["required"] == keys and list(SCHEMA["properties"]) == keys
+    assert all(f"- {key}:" in SYSTEM_PROMPT for key in keys)
+
+
+def test_chunks_fit_overlap_and_cover_everything() -> None:
+    lines = [line(i, f"frase número {i} " + "x" * 30) for i in range(40)]
+    chunks = split_chunks(lines, max_chars=400, overlap=2)
+    assert len(chunks) > 3
+    assert all(len(format_chunk(c)) <= 400 for c in chunks)
+    for previous, current in zip(chunks, chunks[1:]):
+        assert current[:2] == previous[-2:]
+    assert chunks[0][0] == lines[0] and chunks[-1][-1] == lines[-1]
+    assert {l for c in chunks for l in c} == set(lines)
+
+
+def test_short_transcript_is_one_chunk_and_long_line_is_not_lost() -> None:
+    assert split_chunks([line(0), line(1)]) == [[line(0), line(1)]]
+    huge = line(5, "y" * 500)
+    assert split_chunks([huge, line(6)], max_chars=100) == [[huge], [line(6)]]
+
+
+def test_parse_time() -> None:
+    assert parse_time("1:05") == 65
+    assert parse_time("[12:34]") == 754
+    assert parse_time(" 1:02:03 ") == 3723
+    assert parse_time("minuto 3") is None
+
+
+def test_locate_snaps_to_the_nearest_line_of_the_chunk() -> None:
+    lines = [line(60), line(75), line(120)]
+    assert locate("1:15", lines) == 75 * S
+    assert locate("1:20", lines) == 75 * S
+    assert locate("9:00", lines) == 120 * S  # fuera del trozo: la frase más cercana
+    assert locate("no sé", lines) == 60 * S
+
+
+def test_parse_answer_ignores_malformed_items() -> None:
+    lines = [line(10), line(20)]
+    answer = {"tareas": [{"minuto": "0:20", "texto": "  Enviar   el presupuesto "},
+                         {"minuto": "0:10"}, "basura"],
+              "ideas": "no es lista",
+              "otra": [{"minuto": "0:10", "texto": "categoría inventada"}]}
+    assert parse_answer(answer, lines) == [Point("tareas", "Enviar el presupuesto", 20 * S)]
+
+
+def test_merge_removes_repeats_within_a_category_only() -> None:
+    points = [
+        Point("tareas", "Enviar el presupuesto al cliente el viernes", 300 * S),
+        Point("tareas", "Enviar el presupuesto", 100 * S),
+        Point("tareas", "Enviar el presupuesto.", 110 * S),
+        Point("fechas_plazos", "Enviar el presupuesto el viernes", 300 * S),
+        Point("tareas", "Revisar el diseño de la portada", 200 * S),
+        Point("requerimientos", "La app debe funcionar sin conexión", 50 * S),
+        Point("ideas", "ok", 60 * S),
+    ]
+    assert merge_points(points) == [
+        Point("requerimientos", "La app debe funcionar sin conexión", 50 * S),
+        Point("tareas", "Enviar el presupuesto al cliente el viernes", 100 * S),
+        Point("tareas", "Revisar el diseño de la portada", 200 * S),
+        Point("fechas_plazos", "Enviar el presupuesto el viernes", 300 * S),
+    ]
+
+
+def test_merge_matches_without_accents_or_case() -> None:
+    points = [Point("decisiones", "Se usará PostgreSQL como base de datos", 10 * S),
+              Point("decisiones", "se usara postgresql como base de datos", 20 * S)]
+    assert merge_points(points) == [points[0]]
+
+
+def test_merge_matches_the_same_point_with_more_detail() -> None:
+    points = [Point("tareas", "Preparar el diseño de la página de inicio", 140 * S),
+              Point("tareas", "Se preparará el diseño de la página de inicio para el jueves 14", 152 * S),
+              Point("tareas", "Revisar el diseño de la página de contacto", 160 * S),
+              Point("tareas", "Enviar el presupuesto al cliente", 170 * S),
+              Point("tareas", "Revisar el presupuesto del cliente", 180 * S)]
+    assert merge_points(points) == [
+        Point("tareas", "Se preparará el diseño de la página de inicio para el jueves 14", 140 * S),
+        *points[2:]]
+
+
+def test_extract_points_joins_chunks(monkeypatch: pytest.MonkeyPatch) -> None:
+    lines = [line(i * 10, f"frase {i} " + "z" * 40) for i in range(300)]
+    calls: list[str] = []
+
+    def fake(config, messages, schema, cancel):
+        assert config.max_tokens == OUTPUT_TOKENS and schema is SCHEMA
+        text = messages[1]["content"]
+        calls.append(text)
+        first = text.splitlines()[1]  # [m:ss] de la primera frase del trozo
+        minute = first[1:first.index("]")]
+        return {c.key: [] for c in CATEGORIES} | {
+            "tareas": [{"minuto": minute, "texto": "Preparar la demo para el cliente"}],
+            "decisiones": [{"minuto": minute, "texto": DISTINCT[len(calls)]}],
+        }
+
+    monkeypatch.setattr(extract, "chat_json", fake)
+    progress: list[float] = []
+    statuses: list[str] = []
+    points = extract_points(lines, CONFIG, threading.Event(), progress.append, statuses.append)
+
+    assert len(calls) > 1 and all(len(c) < CHUNK_CHARS + 100 for c in calls)
+    assert progress[0] == 0.0 and progress[-1] == 1.0 and len(progress) == len(calls) + 1
+    assert statuses[-1].endswith(f"(parte {len(calls)} de {len(calls)})…")
+    tareas = [p for p in points if p.category == "tareas"]
+    assert tareas == [Point("tareas", "Preparar la demo para el cliente", 0)]
+    decisiones = [p for p in points if p.category == "decisiones"]
+    assert len(decisiones) == len(calls)
+    assert [p.category for p in points] == ["decisiones"] * len(calls) + ["tareas"]
+
+
+def test_truncated_answer_is_retried_in_halves(monkeypatch: pytest.MonkeyPatch) -> None:
+    lines = [line(i) for i in range(8)]
+    sizes: list[int] = []
+
+    def fake(config, messages, schema, cancel):
+        count = len(messages[1]["content"].splitlines()) - 1
+        sizes.append(count)
+        if count > 2:
+            raise LLMTruncated("cortada")
+        return {"ideas": [{"minuto": f"0:0{count}", "texto": DISTINCT[len(sizes) % len(DISTINCT)]}]}
+
+    monkeypatch.setattr(extract, "chat_json", fake)
+    points = extract_points(lines, CONFIG, threading.Event())
+    assert sizes == [8, 4, 2, 2, 4, 2, 2]
+    assert len(points) == 4
+
+
+def test_cancel_before_asking(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(extract, "chat_json", lambda *a: pytest.fail("no debía preguntar"))
+    cancel = threading.Event()
+    cancel.set()
+    with pytest.raises(LLMCancelled):
+        extract_points([line(0)], CONFIG, cancel)
+
+
+def test_empty_transcript() -> None:
+    assert extract_points([], CONFIG, threading.Event()) == []
