@@ -28,6 +28,7 @@ from PySide6.QtWidgets import (
 from meetia.ai.extract import Point, extract_points
 from meetia.ai.lmstudio import LLMCancelled, LLMConfig, LLMError
 from meetia.core.transcript import Transcript, format_time, group_lines
+from meetia.media.parts import sort_parts
 from meetia.media.tools import FFmpegTools, ToolCancelled
 from meetia.media.transcribe import (
     AUDIO_VIDEO_EXTENSIONS,
@@ -91,7 +92,7 @@ class MainWindow(QMainWindow):
         self._tasks = BackgroundTasks(self)
         self._job_cancel: threading.Event | None = None
         self._job_id = 0
-        self._path: Path | None = None
+        self._parts: list[Path] = []  # la grabación: sus partes en orden (una, si no está partida)
         self.destination: Path | None = None  # carpeta con todo lo de la reunión abierta
         self.place: MeetingPlace | None = None  # sus archivos en esa carpeta
         self._language = "es"  # con el que se transcribió: parte de la clave de la reunión guardada
@@ -178,18 +179,19 @@ class MainWindow(QMainWindow):
         patterns = " ".join(f"*{ext}" for ext in AUDIO_VIDEO_EXTENSIONS)
         filters = (f"Audio, video o reunión de MeetIA ({patterns} *{MEETING_SUFFIX});;"
                    f"Reunión de MeetIA (*{MEETING_SUFFIX});;Todos (*.*)")
-        name, _ = QFileDialog.getOpenFileName(self, "Abrir grabación", "", filters)
-        if name:
-            self.open_path(Path(name))
+        names, _ = QFileDialog.getOpenFileNames(
+            self, "Abrir grabación (varias partes de una misma reunión: elígelas juntas)", "", filters)
+        if names:
+            self.open_paths([Path(n) for n in names])
 
     def dragEnterEvent(self, event: QDragEnterEvent) -> None:  # noqa: N802
         if event.mimeData().hasUrls():
             event.acceptProposedAction()
 
     def dropEvent(self, event: QDropEvent) -> None:  # noqa: N802
-        urls = [u for u in event.mimeData().urls() if u.isLocalFile()]
-        if urls:
-            self.open_path(Path(urls[0].toLocalFile()))
+        paths = [Path(u.toLocalFile()) for u in event.mimeData().urls() if u.isLocalFile()]
+        if paths:
+            self.open_paths(paths)
 
     def ask_destination(self, path: Path) -> Path | None:
         """Carpeta donde quedará todo lo de la reunión; empieza en la última que se usó."""
@@ -219,9 +221,9 @@ class MainWindow(QMainWindow):
         clicked = box.clickedButton()
         return REPLACE if clicked is replace else OTHER_NAME if clicked is other else CANCEL
 
-    def resolve_place(self, place: MeetingPlace, path: Path) -> MeetingPlace | None:
+    def resolve_place(self, place: MeetingPlace, parts: list[Path]) -> MeetingPlace | None:
         """El lugar definitivo de la reunión, preguntando si su nombre ya lo usa otra."""
-        while is_taken(place, path):
+        while is_taken(place, parts):
             answer = self.ask_replace(place)
             if answer == REPLACE:
                 try:
@@ -235,7 +237,7 @@ class MainWindow(QMainWindow):
                 return None
             name, ok = QInputDialog.getText(self, "Guardar con otro nombre",
                                             "Nombre para los archivos de esta reunión:",
-                                            text=free_place(place, path).name)
+                                            text=free_place(place, parts).name)
             if not ok or not name.strip():
                 return None
             place = MeetingPlace(place.folder, clean_name(name))
@@ -254,11 +256,26 @@ class MainWindow(QMainWindow):
                                 "La reunión es de esta grabación, que ya no está ahí:\n"
                                 + "\n".join(str(p) for p in missing))
             return
-        recording = parts[0]
         index = self.language.findData(language)
         if index >= 0:
             self.language.setCurrentIndex(index)
-        self.open_path(recording, place=MeetingPlace.of_meeting_file(file))
+        self.open_parts(parts, place=MeetingPlace.of_meeting_file(file))
+
+    def open_paths(self, paths: list[Path]) -> None:
+        """Lo elegido en el diálogo o arrastrado: una reunión guardada, una grabación o varias
+        partes de una misma grabación (se ordenan por hora de inicio)."""
+        meetings = [p for p in paths if p.suffix.lower() == MEETING_SUFFIX]
+        if meetings:
+            self.open_meeting(meetings[0])
+        elif len(paths) == 1:
+            self.open_path(paths[0])
+        else:
+            missing = [p for p in paths if not p.is_file()]
+            if missing:
+                QMessageBox.warning(self, "No se encontró", "No existe el archivo:\n"
+                                    + "\n".join(str(p) for p in missing))
+                return
+            self.open_parts(sort_parts(paths))
 
     def open_path(self, path: Path, destination: Path | None = None, *,
                   place: MeetingPlace | None = None) -> None:
@@ -267,22 +284,28 @@ class MainWindow(QMainWindow):
         if path.suffix.lower() == MEETING_SUFFIX:
             self.open_meeting(path)
             return
+        self.open_parts([path], destination, place=place)
+
+    def open_parts(self, parts: list[Path], destination: Path | None = None, *,
+                   place: MeetingPlace | None = None) -> None:
+        """Abre una grabación (sus partes, en orden) como una sola reunión."""
         if self._tools is None:
             QMessageBox.warning(self, "FFmpeg no disponible", "Sin FFmpeg no se puede leer el audio.")
             return
-        if not path.is_file():
-            QMessageBox.warning(self, "No se encontró", f"No existe el archivo:\n{path}")
+        missing = [p for p in parts if not p.is_file()]
+        if missing:
+            QMessageBox.warning(self, "No se encontró", f"No existe el archivo:\n{missing[0]}")
             return
         if place is None:
             if destination is None:
-                destination = self.ask_destination(path)
+                destination = self.ask_destination(parts[0])
                 if destination is None:
                     return
-            place = self.resolve_place(MeetingPlace.for_recording(destination, path), path)
+            place = self.resolve_place(MeetingPlace.for_recording(destination, parts), parts)
             if place is None:
                 return
         self.cancel()
-        self._path = path
+        self._parts = list(parts)
         self.place = place
         self.destination = place.folder
         self.transcript = None
@@ -291,13 +314,14 @@ class MainWindow(QMainWindow):
         self.points.show_points([], NO_POINTS_YET)
         self.tabs.setCurrentWidget(self.lines)
         self.stack.setCurrentIndex(0)
-        self.setWindowTitle(f"MeetIA — {path.name}")
-        self.player.set_source(path)
-        self._start_transcription(path)
+        more = f" (y {len(parts) - 1} parte{'s' if len(parts) > 2 else ''} más)" if len(parts) > 1 else ""
+        self.setWindowTitle(f"MeetIA — {parts[0].name}{more}")
+        self.player.set_parts(parts)
+        self._start_transcription(self._parts)
 
     # --- Transcribir --------------------------------------------------------------
 
-    def _start_transcription(self, path: Path) -> None:
+    def _start_transcription(self, parts: list[Path]) -> None:
         assert self._tools is not None
         self._job_id += 1
         job_id = self._job_id
@@ -318,7 +342,7 @@ class MainWindow(QMainWindow):
                 if app_cancel.is_set():
                     cancel.set()
             check()
-            return transcribe_file(ffmpeg, path, config, cancel,
+            return transcribe_file(ffmpeg, parts, config, cancel,
                                    on_progress=lambda f: (check(), signals.progress.emit(f)),
                                    on_status=signals.status.emit, place=place)
 
@@ -330,9 +354,10 @@ class MainWindow(QMainWindow):
         if job_id != self._job_id:
             return
         self.transcript = transcript
+        self.player.set_part_durations(transcript.part_durations_us)
         self.show_transcript(transcript)
-        if self._path is not None and self.place is not None and not transcript.is_empty:
-            saved = load_points(self.place, self._path, transcript.model, self._language)
+        if self._parts and self.place is not None and not transcript.is_empty:
+            saved = load_points(self.place, self._parts, transcript.model, self._language)
             if saved is not None:
                 self.points_found = saved
                 self.show_points(saved, saved_before=True)
@@ -360,7 +385,8 @@ class MainWindow(QMainWindow):
         if transcript.is_empty:
             self.status.setText("No se oyó nada que transcribir")
         else:
-            self.status.setText(f"{len(lines)} frases · {format_time(transcript.duration_us)} "
+            parts = f" · {len(self._parts)} partes" if len(self._parts) > 1 else ""
+            self.status.setText(f"{len(lines)} frases · {format_time(transcript.duration_us)}{parts} "
                                 f"· {transcript.model}")
 
     # --- Puntos importantes ---------------------------------------------------------
@@ -396,8 +422,8 @@ class MainWindow(QMainWindow):
         self.points_found = points
         self._set_busy(False)
         self.show_points(points)
-        if self._path is not None and self.place is not None and self.transcript is not None:
-            if not save_points(self.place, self._path, self.transcript, self._language,
+        if self._parts and self.place is not None and self.transcript is not None:
+            if not save_points(self.place, self._parts, self.transcript, self._language,
                                points, llm_model):
                 self.status.setText(self.status.text() + " · no se pudieron guardar")
 
@@ -427,9 +453,9 @@ class MainWindow(QMainWindow):
             self.player.play_from(int(start_us))
 
     def export(self) -> None:
-        if self.points_found is None or self.transcript is None or self._path is None:
+        if self.points_found is None or self.transcript is None or not self._parts:
             return
-        place = self.place or MeetingPlace.for_recording(self._path.parent, self._path)
+        place = self.place or MeetingPlace.for_recording(self._parts[0].parent, self._parts)
         suggested = place.points_files[0]
         name, chosen = QFileDialog.getSaveFileName(self, "Exportar puntos", str(suggested),
                                                    EXPORT_FILTERS)
@@ -437,7 +463,7 @@ class MainWindow(QMainWindow):
             return
         target = export_target(name, chosen)
         try:
-            export_points(target, meeting_info(self._path, self.transcript), self.points_found)
+            export_points(target, meeting_info(self._parts[0], self.transcript), self.points_found)
         except OSError as exc:
             QMessageBox.warning(self, "No se pudo exportar", f"No se pudo guardar {target}:\n{exc}")
             return

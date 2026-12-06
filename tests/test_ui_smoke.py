@@ -238,7 +238,7 @@ def test_opening_the_meetia_file_reopens_the_meeting(
     window.open_path(destination / "reunión del lunes.meetia")
     wait_until(app, lambda: window.transcript is not None)
     assert len(folder_asks) == asks_before  # no pregunta la carpeta: es la del archivo
-    assert seen == {"path": beeps, "language": "es",
+    assert seen == {"path": [beeps], "language": "es",
                     "place": MeetingPlace(destination, "reunión del lunes")}
     assert window.destination == destination and window.language.currentData() == "es"
     assert [r.text_label.text() for r in window.points.rows] == ["Usar Stripe"]
@@ -475,4 +475,81 @@ def test_cancel(app, tools: FFmpegTools, beeps: Path, monkeypatch: pytest.Monkey
     assert window.cancel_button.isEnabled()
     window.cancel()
     assert window.status.text() == "Transcripción cancelada" and window.transcript is None
+    window.close()
+
+
+@pytest.fixture
+def two_parts(beeps: Path, tmp_path: Path) -> list[Path]:
+    """Una reunión grabada en dos partes de 3 s, con la hora de OBS en el nombre."""
+    folder = tmp_path / "capturas"
+    folder.mkdir()
+    first = folder / "Llamada 2026-03-09 10-00-00.wav"
+    second = folder / "Llamada 2026-03-09 10-21-00.wav"
+    shutil.copy(beeps, first)
+    shutil.copy(beeps, second)
+    return [first, second]
+
+
+def fake_two_part_transcript(*args, **kwargs):
+    return transcribe.Transcript("es", "small", (
+        Word("Empezamos.", 500_000, 900_000),
+        Word("Seguimos", 4_000_000, 4_400_000), Word("después.", 4_450_000, 4_900_000)),
+        (3_000_000, 3_000_000))
+
+
+def test_several_files_open_as_one_meeting(app, tools: FFmpegTools, two_parts: list[Path],
+                                           destination: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    first, second = two_parts
+    seen = {}
+
+    def fake(ffmpeg, parts, config, cancel, on_progress, on_status, place):
+        seen["parts"] = parts
+        return fake_two_part_transcript()
+
+    monkeypatch.setattr("meetia.ui.main_window.transcribe_file", fake)
+    monkeypatch.setattr("meetia.ui.main_window.extract_points",
+                        lambda *a, **k: [Point("tareas", "Seguir después", 4_000_000)])
+    # Elegidas en el diálogo en desorden: se ordenan por la hora del nombre.
+    monkeypatch.setattr("meetia.ui.main_window.QFileDialog.getOpenFileNames",
+                        lambda *a: ([str(second), str(first)], ""))
+    window = MainWindow(tools)
+    window.player.audio.setMuted(True)
+    window.choose_file()
+    wait_until(app, lambda: window.transcript is not None)
+    assert seen["parts"] == [first, second]
+    assert window.windowTitle() == f"MeetIA — {first.name} (y 1 parte más)"
+    assert "2 partes" in window.status.text()
+    texts = [window.lines.item(i).text() for i in range(window.lines.count())]
+    assert texts == ["0:00    Empezamos.", "0:04    Seguimos después."]  # minutos corridos
+    # Clic en la frase del segundo 4: suena la segunda parte, en su segundo 1 (menos el adelanto).
+    window.lines.itemClicked.emit(window.lines.item(1))
+    wait_until(app, lambda: window.player.index == 1 and window.player.playing)
+    window.player.pause()
+    window.start_extraction()
+    wait_until(app, lambda: window.points_found is not None)
+    # Los resultados llevan el nombre de la primera parte; no hay audio ni video unido.
+    assert files_in(destination) == [
+        "Llamada 2026-03-09 10-00-00 - puntos.html", "Llamada 2026-03-09 10-00-00 - puntos.md",
+        "Llamada 2026-03-09 10-00-00 - transcripción.txt", "Llamada 2026-03-09 10-00-00.meetia"]
+    assert files_in(first.parent) == [first.name, second.name]
+    window.close()
+
+    # Reabrir desde el .meetia trae las dos partes y sus puntos, sin extraer otra vez.
+    monkeypatch.setattr("meetia.ui.main_window.extract_points",
+                        lambda *a, **k: pytest.fail("no debía extraer otra vez"))
+    window = MainWindow(tools)
+    window.open_path(destination / "Llamada 2026-03-09 10-00-00.meetia")
+    wait_until(app, lambda: window.transcript is not None)
+    assert seen["parts"] == [first.resolve(), second.resolve()]
+    assert [r.text_label.text() for r in window.points.rows] == ["Seguir después"]
+    window.close()
+
+
+def test_dropping_a_meetia_file_among_others_opens_that_meeting(
+        app, tools: FFmpegTools, two_parts: list[Path], monkeypatch: pytest.MonkeyPatch) -> None:
+    opened: list[Path] = []
+    monkeypatch.setattr(MainWindow, "open_meeting", lambda self, file: opened.append(file))
+    window = MainWindow(tools)
+    window.open_paths([two_parts[0], two_parts[0].with_suffix(".meetia")])
+    assert opened == [two_parts[0].with_suffix(".meetia")]
     window.close()
