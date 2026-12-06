@@ -6,6 +6,9 @@ lo carga con 16384 tokens si no lo estaba). Cada trozo se pide por separado con 
 esquema JSON de los apartados y después se unen los resultados sin repetidos: los
 trozos se solapan un par de frases y una misma idea suele salir con otras palabras.
 
+Después, una pasada aparte busca los plazos: solo con los tramos donde se dice algún tiempo
+(días de la semana, «mañana», «la próxima semana», «en dos semanas», fechas…).
+
 El modelo copia el minuto de la frase donde se dijo cada punto; ese minuto se
 ajusta a la frase más cercana del trozo, así que nunca cae fuera de él.
 """
@@ -169,9 +172,9 @@ def output_tokens(context_tokens: int) -> int:
     return max(MIN_OUTPUT_TOKENS, context_tokens // 8)
 
 
-def chunk_chars(context_tokens: int) -> int:
+def chunk_chars(context_tokens: int, system_prompt: str = SYSTEM_PROMPT) -> int:
     """Caracteres de transcripción por trozo que caben con el prompt y la respuesta."""
-    prompt = (len(SYSTEM_PROMPT) + len(USER_PREFIX)) / CHARS_PER_TOKEN
+    prompt = (len(system_prompt) + len(USER_PREFIX)) / CHARS_PER_TOKEN
     free = context_tokens - output_tokens(context_tokens) - TEMPLATE_TOKENS - prompt
     return min(MAX_CHUNK_CHARS, max(MIN_CHUNK_CHARS, int(free * CHARS_PER_TOKEN * CHUNK_FILL)))
 
@@ -310,6 +313,114 @@ def _ask(config: LLMConfig, lines: Sequence[Line], cancel: threading.Event) -> l
     return parse_answer(answer, lines)
 
 
+# --- Pasada de plazos -------------------------------------------------------------
+# En la pasada general el modelo casi nunca sacaba plazos: se pierden entre todo lo demás.
+# Aquí se le dan solo los tramos donde se dice algún tiempo, para que saque los plazos.
+
+_NUMBER = r"(?:un|una|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|quince|veinte|\d+)"
+_MONTHS = ("enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|setiembre|octubre"
+           "|noviembre|diciembre")
+TIME_WORDS = re.compile(
+    r"(?<!\w)(?:"
+    r"lunes|martes|mi[ée]rcoles|jueves|viernes|s[áa]bado|domingo"
+    r"|(?:pasado\s+)?mañana"
+    r"|(?:pr[óo]xima|siguiente|otra)\s+semana|semana\s+que\s+viene"
+    r"|fin(?:al)?(?:es)?\s+de\s+(?:mes|semana|año)"
+    rf"|{_NUMBER}\s+(?:d[íi]as?|semanas?|mes(?:es)?|horas?)"
+    rf"|\d{{1,2}}\s+de\s+(?:{_MONTHS})|\d{{1,2}}/\d{{1,2}}(?:/\d{{2,4}})?"
+    rf"|(?:en|para|antes\s+de|a\s+finales\s+de|a\s+principios\s+de)\s+(?:{_MONTHS})"
+    r")(?!\w)",
+    re.IGNORECASE)
+DEADLINE_CONTEXT = 1  # frases de antes y de después que acompañan a la que dice un tiempo
+
+DEADLINE_PROMPT = (
+    "Lees tramos sueltos de la transcripción de una reunión de trabajo; en cada uno alguien "
+    "menciona un día, una fecha o un tiempo. Cada línea empieza con el minuto en que se dijo, "
+    "entre corchetes.\n\n"
+    "Extrae solo los plazos y las fechas que importan para después de la reunión: entregas, "
+    "próximas reuniones, fechas límite, cuándo se hará, se enviará o se revisará algo.\n\n"
+    "Reglas:\n"
+    "- Cada punto dice qué pasará y cuándo, en español, en una frase corta y clara (máximo "
+    "25 palabras), de forma impersonal y sin nombres de personas. Ejemplo: «Volver a reunirse "
+    "la próxima semana para resolver dudas».\n"
+    "- No es un plazo cuando el tiempo solo describe cómo se trabaja siempre o es un ejemplo "
+    "(«lo que llega el lunes se envía el martes», «la etiqueta lleva la fecha de hoy»): no lo "
+    "pongas.\n"
+    "- \"minuto\": el tiempo entre corchetes de la línea donde se dijo, copiado tal cual.\n"
+    "- Solo lo que se dice en el texto; no inventes nada. Si no hay ningún plazo, devuelve la "
+    "lista vacía."
+)
+DEADLINE_PREFIX = "Tramos:\n"
+DEADLINE_SCHEMA = {
+    "type": "object",
+    "properties": {"puntos": {"type": "array", "items": {
+        "type": "object",
+        "properties": {"minuto": {"type": "string"}, "texto": {"type": "string"}},
+        "required": ["minuto", "texto"],
+        "additionalProperties": False,
+    }}},
+    "required": ["puntos"],
+    "additionalProperties": False,
+}
+
+
+def deadline_spans(lines: Sequence[Line], context: int = DEADLINE_CONTEXT) -> list[tuple[int, int]]:
+    """Tramos (inicio y fin, sin incluir) alrededor de las frases que dicen un tiempo; los
+    que se tocan o se solapan se juntan."""
+    spans: list[tuple[int, int]] = []
+    for index, line in enumerate(lines):
+        if not TIME_WORDS.search(line.text):
+            continue
+        start, end = max(0, index - context), min(len(lines), index + context + 1)
+        if spans and start <= spans[-1][1]:
+            spans[-1] = (spans[-1][0], end)
+        else:
+            spans.append((start, end))
+    return spans
+
+
+def deadline_batches(lines: Sequence[Line], max_chars: int) -> list[list[list[Line]]]:
+    """Los tramos con tiempos, agrupados en peticiones de hasta ``max_chars``."""
+    batches: list[list[list[Line]]] = []
+    size = 0
+    for start, end in deadline_spans(lines):
+        span = list(lines[start:end])
+        length = len(format_chunk(span)) + 16
+        if not batches or size + length > max_chars:
+            batches.append([])
+            size = 0
+        batches[-1].append(span)
+        size += length
+    return batches
+
+
+def format_spans(spans: Sequence[Sequence[Line]]) -> str:
+    return "\n\n".join(f"Tramo {n}:\n{format_chunk(span)}" for n, span in enumerate(spans, 1))
+
+
+def _ask_deadlines(config: LLMConfig, spans: Sequence[Sequence[Line]],
+                   cancel: threading.Event) -> list[Point]:
+    messages = [{"role": "system", "content": DEADLINE_PROMPT},
+                {"role": "user", "content": DEADLINE_PREFIX + format_spans(spans)}]
+    try:
+        answer = chat_json(config, messages, DEADLINE_SCHEMA, cancel)
+    except LLMTruncated:
+        if len(spans) < 2:
+            raise
+        half = len(spans) // 2
+        return (_ask_deadlines(config, spans[:half], cancel)
+                + _ask_deadlines(config, spans[half:], cancel))
+    lines = [line for span in spans for line in span]
+    items = answer.get("puntos")
+    points = []
+    for item in items if isinstance(items, list) else []:
+        if isinstance(item, dict) and isinstance(item.get("texto"), str) and item["texto"].strip():
+            minute = item.get("minuto")
+            points.append(Point("fechas_plazos", " ".join(item["texto"].split()),
+                                locate(minute if isinstance(minute, str) else "", lines)))
+    return points
+
+
 MAIN_MIN = 5
 MAIN_MAX = 10
 MAIN_OUTPUT_TOKENS = 256
@@ -413,19 +524,29 @@ def extract_points(
     context = prepare_model(config)
     config = dataclasses.replace(config, max_tokens=output_tokens(context))
     chunks = split_chunks(lines, chunk_chars(context))
+    batches = deadline_batches(lines, chunk_chars(context, DEADLINE_PROMPT))
     found: list[Point] = []
-    steps = len(chunks) + 1  # y la pasada de «Lo principal»
+    done = 0
+    steps = len(chunks) + len(batches) + 1  # y la pasada de «Lo principal»
     on_progress(0.0)
     for index, chunk in enumerate(chunks):
         if cancel.is_set():
             raise LLMCancelled("Cancelado")
         on_status(f"Buscando puntos importantes (parte {index + 1} de {len(chunks)})…")
         found.extend(_ask(config, chunk, cancel))
-        on_progress((index + 1) / steps)
+        done += 1
+        on_progress(done / steps)
+    for index, batch in enumerate(batches):
+        if cancel.is_set():
+            raise LLMCancelled("Cancelado")
+        on_status(f"Buscando fechas y plazos (parte {index + 1} de {len(batches)})…")
+        found.extend(_ask_deadlines(config, batch, cancel))
+        done += 1
+        on_progress(done / steps)
     if cancel.is_set():
         raise LLMCancelled("Cancelado")
     on_status("Eligiendo lo principal…")
     points = mark_main(merge_points(found), config, cancel,
-                       on_block=lambda part: on_progress((len(chunks) + part) / steps))
+                       on_block=lambda part: on_progress((done + part) / steps))
     on_progress(1.0)
     return points

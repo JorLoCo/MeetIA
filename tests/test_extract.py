@@ -9,6 +9,10 @@ from meetia.ai import extract
 from meetia.ai.extract import (
     CATEGORIES,
     CHARS_PER_TOKEN,
+    DEADLINE_PREFIX,
+    DEADLINE_PROMPT,
+    DEADLINE_SCHEMA,
+    TIME_WORDS,
     MAIN_MAX,
     MAIN_MAX_BLOCKS,
     MAIN_MIN,
@@ -21,7 +25,10 @@ from meetia.ai.extract import (
     USER_PREFIX,
     Point,
     chunk_chars,
+    deadline_batches,
+    deadline_spans,
     extract_points,
+    format_spans,
     format_chunk,
     format_listing,
     locate,
@@ -359,6 +366,68 @@ def test_sections_put_the_main_points_first() -> None:
         ("tareas", ["Enviar el presupuesto"]),
     ]
     assert sections(points[1:2]) == [(CATEGORIES[0], points[1:2])]
+
+
+@pytest.mark.parametrize("text", [
+    "nos vemos el lunes", "para el Miércoles", "mañana lo reviso", "pasado mañana",
+    "la próxima semana volvemos", "la semana que viene", "a fin de mes", "en dos semanas",
+    "una semana, dos semanas más", "en 3 días", "dentro de un mes", "el 27 de octubre",
+    "el 3/12", "antes de diciembre", "para enero"])
+def test_time_words_are_found(text: str) -> None:
+    assert TIME_WORDS.search(text)
+
+
+@pytest.mark.parametrize("text", [
+    "estamos en la semana 12", "la fecha de caducidad", "hoy no", "las mañanas son tranquilas",
+    "el número de semana", "mayo"])
+def test_other_words_are_not_time(text: str) -> None:
+    assert not TIME_WORDS.search(text)
+
+
+def test_deadline_spans_take_the_lines_around_and_join_them() -> None:
+    texts = ["hola", "lo vemos", "el lunes", "sí", "nada", "nada", "en dos semanas", "ok",
+             "nada", "nada", "mañana", "listo", "el viernes"]
+    lines = [line(i, t) for i, t in enumerate(texts)]
+    assert deadline_spans(lines) == [(1, 4), (5, 8), (9, 13)]
+    assert deadline_spans(lines[:1]) == []
+    batches = deadline_batches(lines, max_chars=10_000)
+    assert [[len(span) for span in batch] for batch in batches] == [[3, 3, 4]]
+    assert len(deadline_batches(lines, max_chars=60)) == 3
+    assert format_spans(batches[0][:2]).splitlines()[:2] == ["Tramo 1:", "[0:01] lo vemos"]
+
+
+def test_deadlines_get_their_own_pass(monkeypatch: pytest.MonkeyPatch) -> None:
+    lines = [line(i * 60, f"frase normal {i}") for i in range(20)]
+    lines[12] = line(720, "lo hablamos la próxima semana")
+    asked: list[str] = []
+
+    def fake(config, messages, schema, cancel):
+        if schema is DEADLINE_SCHEMA:
+            asked.append(messages[1]["content"])
+            assert messages[0]["content"] == DEADLINE_PROMPT
+            return {"puntos": [{"minuto": "12:00", "texto": " Volver a  reunirse la próxima semana "},
+                               {"minuto": "12:00", "texto": "  "}, "basura"]}
+        if schema is SCHEMA:
+            return {"puntos": [{"minuto": "12:00", "texto": "Volver a reunirse la próxima semana",
+                                "apartado": "tareas"}]}
+        return {"principales": []}
+
+    monkeypatch.setattr(extract, "chat_json", fake)
+    statuses: list[str] = []
+    points = extract_points(lines, CONFIG, threading.Event(), on_status=statuses.append)
+    # Solo el tramo con el tiempo, con una frase antes y otra después.
+    assert asked == [DEADLINE_PREFIX + "Tramo 1:\n[11:00] frase normal 11\n"
+                     "[12:00] lo hablamos la próxima semana\n[13:00] frase normal 13"]
+    assert "Buscando fechas y plazos (parte 1 de 1)…" in statuses
+    # El mismo punto salió como tarea en la pasada general: queda en fechas.
+    assert points == [Point("fechas_plazos", "Volver a reunirse la próxima semana", 720 * S)]
+
+
+def test_no_time_words_means_no_deadline_pass(monkeypatch: pytest.MonkeyPatch) -> None:
+    schemas = []
+    monkeypatch.setattr(extract, "chat_json", lambda c, m, schema, x: schemas.append(schema) or {})
+    extract_points([line(0), line(1)], CONFIG, threading.Event())
+    assert schemas == [SCHEMA]
 
 
 def test_cancel_before_asking(monkeypatch: pytest.MonkeyPatch) -> None:
