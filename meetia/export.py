@@ -1,16 +1,20 @@
-"""Exportar los puntos de una reunión (Markdown)."""
+"""Exportar los puntos de una reunión: Markdown o una página HTML con las tarjetas de colores."""
 
 from __future__ import annotations
 
+import html
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 
 from meetia.ai.extract import CATEGORIES, Category, Point
+from meetia.core.colors import COLORS, TEXT_COLOR
 from meetia.core.transcript import Transcript, format_time
 
-EXPORT_FILTERS = "Markdown (*.md)"
+MARKDOWN_FILTER = "Markdown (*.md)"
+HTML_FILTER = "Página web con colores (*.html)"
+EXPORT_FILTERS = f"{MARKDOWN_FILTER};;{HTML_FILTER}"
 NO_POINTS = "No se encontraron puntos importantes en la reunión."
 
 
@@ -51,6 +55,50 @@ def to_markdown(info: MeetingInfo, points: Sequence[Point]) -> str:
     return "\n".join(out)
 
 
+_HTML_STYLE = f"""
+body {{ font-family: "Segoe UI", system-ui, sans-serif; background: #f6f7fb; color: {TEXT_COLOR};
+       margin: 0; padding: 32px; }}
+main {{ max-width: 1000px; margin: 0 auto; }}
+h1 {{ font-size: 24px; margin: 0 0 4px; }}
+.meta {{ color: #6c7086; margin: 0 0 24px; }}
+.cards {{ columns: 2 360px; column-gap: 16px; }}
+.card {{ break-inside: avoid; background: var(--bg); border-left: 5px solid var(--accent);
+        border-radius: 3px 10px 10px 3px; padding: 12px 14px; margin: 0 0 16px; }}
+.card h2 {{ color: var(--accent); font-size: 16px; margin: 0 0 6px; }}
+.card ul {{ list-style: none; margin: 0; padding: 0; }}
+.card li {{ display: flex; gap: 12px; padding: 3px 0; line-height: 1.4; }}
+.time {{ color: var(--accent); font-weight: 600; min-width: 3.4em; font-variant-numeric: tabular-nums; }}
+@media print {{
+  body {{ background: white; padding: 0; }}
+  .card {{ -webkit-print-color-adjust: exact; print-color-adjust: exact; }}
+}}
+"""
+
+
+def to_html(info: MeetingInfo, points: Sequence[Point]) -> str:
+    esc = html.escape
+    out = ["<!DOCTYPE html>", '<html lang="es">', "<head>", '<meta charset="utf-8">',
+           '<meta name="viewport" content="width=device-width, initial-scale=1">',
+           f"<title>{esc(info.title)} · puntos</title>", f"<style>{_HTML_STYLE}</style>",
+           "</head>", "<body>", "<main>", f"<h1>{esc(info.title)}</h1>",
+           f'<p class="meta">{esc(summary(info, points))}</p>']
+    if points:
+        out.append('<div class="cards">')
+        for category, items in grouped(points):
+            accent, background = COLORS[category.key]
+            out.append(f'<section class="card" style="--accent: {accent}; --bg: {background}">')
+            out.append(f"<h2>{esc(category.label)} ({len(items)})</h2>")
+            out.append("<ul>")
+            out += [f'<li><span class="time">{format_time(p.start_us)}</span>'
+                    f"<span>{esc(p.text)}</span></li>" for p in items]
+            out += ["</ul>", "</section>"]
+        out.append("</div>")
+    else:
+        out.append(f"<p>{esc(NO_POINTS)}</p>")
+    out += ["</main>", "</body>", "</html>", ""]
+    return "\n".join(out)
+
+
 def export_target(name: str, chosen_filter: str) -> Path:
     """Ruta elegida en el diálogo, con la extensión del formato si no la tiene."""
     target = Path(name)
@@ -61,4 +109,7 @@ def export_target(name: str, chosen_filter: str) -> Path:
 
 
 def export_points(target: Path, info: MeetingInfo, points: Sequence[Point]) -> None:
-    target.write_text(to_markdown(info, points), encoding="utf-8")
+    """El formato sale de la extensión: .html/.htm o, si no, Markdown."""
+    is_html = target.suffix.lower() in (".html", ".htm")
+    text = to_html(info, points) if is_html else to_markdown(info, points)
+    target.write_text(text, encoding="utf-8")

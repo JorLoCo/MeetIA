@@ -4,7 +4,7 @@ from datetime import date
 from pathlib import Path
 
 from meetia.ai.extract import Point
-from meetia.export import MeetingInfo, export_points, export_target, to_markdown
+from meetia.export import MeetingInfo, export_points, export_target, to_html, to_markdown
 
 S = 1_000_000
 INFO = MeetingInfo("Reunión tienda online", date(2026, 11, 2), 828 * S)
@@ -47,3 +47,26 @@ def test_export_writes_utf8(tmp_path: Path) -> None:
     target = tmp_path / "puntos.md"
     export_points(target, INFO, POINTS)
     assert target.read_text(encoding="utf-8").startswith("# Reunión tienda online")
+
+
+def test_html_has_colored_cards_and_escapes_text() -> None:
+    points = [*POINTS, Point("dudas", "¿<script> o & ?", 200 * S)]
+    page = to_html(INFO, points)
+    assert page.startswith("<!DOCTYPE html>") and '<html lang="es">' in page
+    assert "<h1>Reunión tienda online</h1>" in page and "2026-11-02 · 13:48 · 4 puntos" in page
+    assert page.index("Requerimientos (2)") < page.index("Decisiones (1)") < page.index("Dudas sin resolver (1)")
+    assert '--accent: #2b8a3e; --bg: #ebf8ee' in page  # decisiones, como en la app
+    assert '<span class="time">0:14</span><span>Pagar con tarjeta y transferencia.</span>' in page
+    assert "¿&lt;script&gt; o &amp; ?" in page and "<script>" not in page
+
+
+def test_html_without_points() -> None:
+    page = to_html(INFO, [])
+    assert "No se encontraron puntos importantes" in page and 'class="cards"' not in page
+
+
+def test_export_format_follows_the_extension(tmp_path: Path) -> None:
+    export_points(tmp_path / "p.html", INFO, POINTS)
+    export_points(tmp_path / "p.md", INFO, POINTS)
+    assert (tmp_path / "p.html").read_text(encoding="utf-8").startswith("<!DOCTYPE html>")
+    assert (tmp_path / "p.md").read_text(encoding="utf-8").startswith("# ")
