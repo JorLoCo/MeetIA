@@ -3,6 +3,7 @@
 import os
 import shutil
 import time
+from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -487,6 +488,9 @@ def two_parts(beeps: Path, tmp_path: Path) -> list[Path]:
     second = folder / "Llamada 2026-03-09 10-21-00.wav"
     shutil.copy(beeps, first)
     shutil.copy(beeps, second)
+    # Terminaron (última escritura) unos segundos antes de empezar la siguiente.
+    for part, end in ((first, datetime(2026, 3, 9, 10, 20, 47)), (second, datetime(2026, 3, 9, 10, 28, 0))):
+        os.utime(part, (end.timestamp(), end.timestamp()))
     return [first, second]
 
 
@@ -552,4 +556,55 @@ def test_dropping_a_meetia_file_among_others_opens_that_meeting(
     window = MainWindow(tools)
     window.open_paths([two_parts[0], two_parts[0].with_suffix(".meetia")])
     assert opened == [two_parts[0].with_suffix(".meetia")]
+    window.close()
+
+
+@pytest.mark.parametrize("join", [True, False])
+def test_opening_one_part_suggests_joining_the_next(app, tools: FFmpegTools, two_parts: list[Path],
+                                                    join: bool, monkeypatch: pytest.MonkeyPatch) -> None:
+    first, second = two_parts
+    seen = {}
+    suggested = {}
+
+    def fake(ffmpeg, parts, config, cancel, on_progress, on_status, place):
+        seen["parts"] = parts
+        return fake_two_part_transcript()
+
+    def ask_join(self, path, following):
+        suggested.update(path=path, following=following)
+        return join
+
+    monkeypatch.setattr("meetia.ui.main_window.transcribe_file", fake)
+    monkeypatch.setattr(MainWindow, "ask_join", ask_join)
+    window = MainWindow(tools)
+    window.open_path(first)
+    wait_until(app, lambda: window.transcript is not None)
+    assert suggested == {"path": first, "following": [second]}
+    assert seen["parts"] == ([first, second] if join else [first])
+    window.close()
+
+
+def test_nothing_to_join_asks_nothing(app, tools: FFmpegTools, two_parts: list[Path],
+                                      monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("meetia.ui.main_window.transcribe_file", fake_two_part_transcript)
+    monkeypatch.setattr(MainWindow, "ask_join", lambda *a: pytest.fail("no debía preguntar"))
+    window = MainWindow(tools)
+    window.open_path(two_parts[1])  # la última parte: no la sigue ninguna
+    wait_until(app, lambda: window.transcript is not None)
+    window.close()
+
+
+def test_join_question_buttons_and_text(app, tools: FFmpegTools, two_parts: list[Path]) -> None:
+    first, second = two_parts
+    window = MainWindow(tools)
+    texts: list[str] = []
+    for label, expected in [("Unirlas", True), ("Solo esta", False)]:
+        def click(label=label) -> None:
+            box = QApplication.activeModalWidget()
+            texts.append(box.informativeText())
+            (button,) = [b for b in box.buttons() if b.text() == label]
+            button.click()
+        QTimer.singleShot(0, click)
+        assert window.ask_join(first, [second]) is expected
+    assert texts[0].startswith(f"• {second.name} (empezó 10:21, 13 s después de terminar la anterior)")
     window.close()
