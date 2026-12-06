@@ -261,7 +261,7 @@ def test_points_can_be_corrected_moved_and_deleted(app, tools: FFmpegTools, beep
     QTest.mouseDClick(main_row, Qt.MouseButton.LeftButton)
     app.processEvents()
     assert seen == [("Enviar el presupuesto", "tareas", True)]
-    assert window.status.text() == "Punto corregido"
+    assert window.status.text() == "Punto corregido · Ctrl+Z lo deshace"
     assert [r.text_label.text() for r in window.points.rows] == [
         "Enviar el presupuesto final", "Pagos con tarjeta",
         "Enviar el presupuesto final", "Revisar los textos"]
@@ -271,7 +271,7 @@ def test_points_can_be_corrected_moved_and_deleted(app, tools: FFmpegTools, beep
     choose(window.points.rows[1], EDIT_TEXT)
     monkeypatch.setattr(PointEditor, "exec", lambda dialog: QDialog.DialogCode.Accepted)
     choose(window.points.rows[1], EDIT_TEXT)
-    assert window.status.text() == "Punto corregido"
+    assert len(window._undo) == 1  # solo la corrección de antes
     assert window.points_found[2] == Point("ideas", "Pagos con tarjeta", 120_000_000)
 
     # Desde el editor: otro apartado y fuera de «Lo principal».
@@ -294,7 +294,7 @@ def test_points_can_be_corrected_moved_and_deleted(app, tools: FFmpegTools, beep
     window.points_found.append(Point("dudas", "Punto de sobra", 5_000_000))
     window.show_points(window.points_found)
     choose(next(r for r in window.points.rows if r.point.text == "Punto de sobra"), EDIT_TEXT)
-    assert window.status.text() == "Punto borrado"
+    assert window.status.text() == "Punto borrado · Ctrl+Z lo deshace"
     assert "Punto de sobra" not in [p.text for p in window.points_found]
 
     def back_to_tasks(dialog) -> int:
@@ -310,17 +310,30 @@ def test_points_can_be_corrected_moved_and_deleted(app, tools: FFmpegTools, beep
     assert not next(a for a in move.actions() if a.text() == "Ideas").isEnabled()
     next(a for a in move.actions() if a.text() == "Requerimientos").trigger()
     app.processEvents()
-    assert window.status.text() == "Punto pasado a «Requerimientos»"
+    assert window.status.text() == "Punto pasado a «Requerimientos» · Ctrl+Z lo deshace"
     assert [c.title.text() for c in window.points.cards] == [
         "Lo principal (1)", "Requerimientos (1)", "Tareas (2)"]
 
-    # Borrar pide confirmación.
-    answers = iter([QMessageBox.StandardButton.No, QMessageBox.StandardButton.Yes])
-    monkeypatch.setattr("meetia.ui.main_window.QMessageBox.question", lambda *a: next(answers))
+    # Borrar no pregunta: se deshace con Ctrl+Z o con el botón.
     choose(window.points.rows[-1], DELETE)
-    assert len(window.points_found) == 3
+    assert len(window.points_found) == 2
+    assert window.undo_button.toolTip() == "Deshacer: punto borrado (Ctrl+Z)"
+    QTest.keyClick(window, Qt.Key.Key_Z, Qt.KeyboardModifier.ControlModifier)
+    assert window.status.text() == "Deshecho: punto borrado"
+    assert [p.text for p in window.points_found] == [
+        "Enviar el presupuesto final", "Revisar los textos", "Pagos con tarjeta"]
+    assert "Revisar los textos" in (destination / "reunión del lunes - puntos.md").read_text(encoding="utf-8")
+    window.undo_button.click()  # el cambio de apartado de antes
+    assert window.status.text() == "Deshecho: punto pasado a «Requerimientos»"
+    assert window.points_found[2].category == "ideas"
+    QTest.keyClick(window, Qt.Key.Key_Z, Qt.KeyboardModifier.ControlModifier)
+    assert window.points_found[0].category == "decisiones"  # antes de volver a Tareas
+    move = action(window.points.rows[1], MOVE_TO).menu()
+    next(a for a in move.actions() if a.text() == "Requerimientos").trigger()
+    app.processEvents()
+    choose(next(r for r in window.points.rows if r.point.category == "decisiones"), EDIT_TEXT)
     choose(window.points.rows[-1], DELETE)
-    assert window.status.text() == "Punto borrado"
+    assert window.status.text() == "Punto borrado · Ctrl+Z lo deshace"
     assert [p.text for p in window.points_found] == ["Enviar el presupuesto final", "Pagos con tarjeta"]
     markdown = (destination / "reunión del lunes - puntos.md").read_text(encoding="utf-8")
     assert "Revisar los textos" not in markdown and "## Requerimientos\n\n- [2:00] Pagos con tarjeta" in markdown
@@ -370,7 +383,7 @@ def test_a_line_of_the_transcript_can_be_corrected(app, tools: FFmpegTools, beep
     assert asked == [("Frase de 0:02", "Hay que ver lo.")]
     assert [window.lines.item(i).text() for i in range(window.lines.count())] == [
         "0:00    Hola.", "0:02    Hay que revisarlo."]
-    assert window.lines.currentRow() == 1 and window.status.text() == "Frase corregida"
+    assert window.lines.currentRow() == 1 and window.status.text() == "Frase corregida · Ctrl+Z lo deshace"
     assert "Hay que revisarlo." in window.points.rows[0].toolTip()
     text_file = destination / "reunión del lunes - transcripción.txt"
     assert "0:02    Hay que revisarlo." in text_file.read_text(encoding="utf-8")
@@ -417,6 +430,13 @@ def test_review_the_doubtful_lines_one_after_another(app, tools: FFmpegTools, be
     assert window.review_button.text() == "Revisar dudosas (0)" and not window.review_button.isEnabled()
     window.review_doubts()
     assert window.status.text() == "No hay palabras dudosas con la confianza elegida"
+    # Deshacer las dos correcciones devuelve las frases y sus palabras dudosas.
+    original = window._undo[0][0]
+    window.undo()
+    window.undo()
+    assert window.transcript == original and window.status.text() == "Deshecho: frase corregida"
+    assert window.lines.item(1).text().endswith("Habla Sorsal.")
+    assert window.review_button.text() == "Revisar dudosas (2)" and not window.undo_button.isEnabled()
     window.close()
 
 

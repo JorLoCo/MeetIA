@@ -103,8 +103,13 @@ REPLACE, OTHER_NAME, CANCEL = "reemplazar", "otro nombre", "cancelar"
 LABELS = {c.key: c.label for c in CATEGORIES}
 EDIT_LINE = "Corregir la frase…"
 TIME_GAP = "    "  # entre el minuto y el texto de cada frase
-LINES_HELP = "Clic para escuchar · doble clic, Enter o F2 para corregir"
+UNDO_LIMIT = 100  # correcciones que se pueden deshacer
+LINES_HELP ="Clic para escuchar · doble clic, Enter o F2 para corregir"
 NO_POINTS_YET ="Pulsa «Extraer puntos» para buscar los puntos importantes de la reunión."
+
+
+def _lower_first(text: str) -> str:
+    return text[:1].lower() + text[1:]
 
 
 def _minutes(gap: timedelta) -> str:
@@ -163,6 +168,12 @@ class MainWindow(QMainWindow):
         top.addWidget(self.open_button)
         top.addWidget(self.extract_button)
         top.addWidget(self.export_button)
+        self.undo_button = QPushButton("Deshacer")
+        self.undo_button.clicked.connect(self.undo)
+        top.addWidget(self.undo_button)
+        self._undo: list[tuple[Transcript | None, list[Point] | None, str]] = []
+        self._update_undo()
+        QShortcut(QKeySequence.StandardKey.Undo, self, self.undo)
 
         self.status = QLabel("")
         self.status.setObjectName("status")
@@ -417,6 +428,7 @@ class MainWindow(QMainWindow):
         self.transcript = None
         self._transcript_lines = []
         self.points_found = None
+        self._forget_corrections()
         self.lines.clear()
         self.review_button.setText("Revisar dudosas")
         self.review_button.setEnabled(False)
@@ -592,17 +604,68 @@ class MainWindow(QMainWindow):
         """Cambia el texto de una frase y lo guarda en el .meetia y en la transcripción en
         texto; los puntos ya extraídos se conservan."""
         assert self.transcript is not None
+        self._remember("Frase corregida")
         self.transcript = replace_line(self.transcript, index, text, reviewed=True)
+        self._refresh_transcript(index)
+        self.status.setText("Frase corregida · Ctrl+Z lo deshace")
+        if not self._save_transcript():
+            self.status.setText("Frase corregida · no se pudo guardar")
+
+    def _refresh_transcript(self, row: int) -> None:
+        """Vuelve a mostrar la transcripción sin perder por dónde iba la lista."""
+        assert self.transcript is not None
         scroll = self.lines.verticalScrollBar().value()
         self.show_transcript(self.transcript)
-        self.lines.setCurrentRow(min(index, self.lines.count() - 1))
+        self.lines.setCurrentRow(min(max(row, 0), self.lines.count() - 1))
         self.lines.verticalScrollBar().setValue(scroll)
-        for row in self.points.rows:  # lo que dicen al pasar el ratón
-            row.setToolTip(self._point_tooltip(row.point.start_us))
-        self.status.setText("Frase corregida")
-        if self._parts and self.place is not None:
-            if not save_corrected_transcript(self.place, self._parts, self.transcript, self._language):
-                self.status.setText("Frase corregida · no se pudo guardar")
+        for point_row in self.points.rows:  # lo que dicen al pasar el ratón
+            point_row.setToolTip(self._point_tooltip(point_row.point.start_us))
+
+    def _save_transcript(self) -> bool:
+        if not self._parts or self.place is None or self.transcript is None:
+            return True
+        return save_corrected_transcript(self.place, self._parts, self.transcript, self._language)
+
+    # --- Deshacer -------------------------------------------------------------------
+
+    def _remember(self, description: str) -> None:
+        """Guarda cómo estaba la reunión antes de una corrección, para poder deshacerla."""
+        self._undo.append((self.transcript, self.points_found, description))
+        del self._undo[:-UNDO_LIMIT]
+        self._update_undo()
+
+    def _forget_corrections(self) -> None:
+        self._undo.clear()
+        self._update_undo()
+
+    def _update_undo(self) -> None:
+        self.undo_button.setEnabled(bool(self._undo))
+        self.undo_button.setToolTip(f"Deshacer: {_lower_first(self._undo[-1][2])} (Ctrl+Z)" if self._undo
+                                    else "No hay correcciones que deshacer")
+
+    def undo(self) -> None:
+        """Vuelve atrás la última corrección de un punto o una frase y la guarda así."""
+        if not self._undo:
+            return
+        transcript, points, description = self._undo.pop()
+        self._update_undo()
+        tab = self.tabs.currentIndex()
+        transcript_changed = transcript is not self.transcript
+        self.transcript = transcript
+        self.points_found = points
+        saved = True
+        if transcript_changed and transcript is not None:
+            self._refresh_transcript(self.lines.currentRow())
+            saved = self._save_transcript()
+        if points is not None:
+            scroll = self.points.verticalScrollBar().value()
+            self.show_points(points)
+            QTimer.singleShot(0, lambda: self.points.verticalScrollBar().setValue(scroll))
+            if self._parts and self.place is not None and transcript is not None:
+                saved = save_points(self.place, self._parts, transcript, self._language,
+                                    points, None) and saved
+        self.tabs.setCurrentIndex(tab)
+        self.status.setText(f"Deshecho: {_lower_first(description)}" + ("" if saved else " · no se pudo guardar"))
 
     # --- Puntos importantes ---------------------------------------------------------
 
@@ -634,6 +697,7 @@ class MainWindow(QMainWindow):
     def _extracted(self, job_id: int, points: list[Point], llm_model: str) -> None:
         if job_id != self._job_id:
             return
+        self._forget_corrections()  # los puntos son otros: lo de antes ya no se deshace
         self.points_found = points
         self._set_busy(False)
         self.show_points(points)
@@ -691,14 +755,14 @@ class MainWindow(QMainWindow):
         index = self._index_of(point)
         if index is None:
             return
-        answer = QMessageBox.question(self, "Borrar el punto", f"¿Borrar este punto?\n\n«{point.text}»")
-        if answer == QMessageBox.StandardButton.Yes:
-            self._change_point(index, None, "Punto borrado")
+        self._change_point(index, None, "Punto borrado")
 
     def _change_point(self, index: int, new: Point | None, message: str) -> None:
         """Cambia (o, con None, borra) un punto, lo muestra y lo guarda en el .meetia y en los
         puntos en Markdown y HTML, sin perder por dónde iba la lista."""
         assert self.points_found is not None
+        self._remember(message)
+        message += " · Ctrl+Z lo deshace"
         points = list(self.points_found)
         if new is None:
             del points[index]
