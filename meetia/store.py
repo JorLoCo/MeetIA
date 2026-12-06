@@ -92,7 +92,16 @@ def _read(file: Path) -> dict | None:
     except (OSError, ValueError):
         log.warning("Reunión guardada ilegible: %s", file)
         return None
-    return data if isinstance(data, dict) else None
+    return _upgraded(data) if isinstance(data, dict) else None
+
+
+def _upgraded(data: dict) -> dict:
+    """Una reunión de la versión 2 (de una sola parte) leída como de la versión actual."""
+    if data.get("version") == 2 and isinstance(data.get("source"), str):
+        data = {**data, "version": STORE_VERSION, "sources": [data["source"]],
+                "recording": [data.get("recording")]}
+        data.pop("source")
+    return data
 
 
 def _write(file: Path, data: dict) -> bool:

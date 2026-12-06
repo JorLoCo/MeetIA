@@ -183,3 +183,26 @@ def test_meeting_recorded_in_several_parts(recording: Path, folder: Path, tmp_pa
     assert is_taken(place, recording) and not is_taken(place, parts)
     second.write_bytes(b"segunda parte cambiada")
     assert load_transcript(place, parts, ["large-v3-turbo"], "es") is None
+
+
+def test_meeting_saved_by_the_previous_version_still_opens(recording: Path, place: MeetingPlace) -> None:
+    """Versión 2: una sola grabación, con ``source`` y ``recording`` sueltos."""
+    stat = recording.stat()
+    transcript = TRANSCRIPT.to_dict()
+    del transcript["parts_us"]  # la versión 2 no lo tenía
+    place.folder.mkdir()
+    place.meeting_file.write_text(json.dumps({
+        "version": 2, "source": str(recording.resolve()),
+        "recording": {"size": stat.st_size, "mtime_ns": stat.st_mtime_ns},
+        "requested_language": "es", **transcript,
+        "points": [{"c": "tareas", "t": "Enviar el presupuesto", "s": 0}], "points_model": "m",
+    }), encoding="utf-8")
+
+    assert meeting_source(place.meeting_file) == ([recording.resolve()], "es")
+    assert load_transcript(place, [recording], ["large-v3-turbo"], "es") == TRANSCRIPT
+    assert load_points(place, recording, "large-v3-turbo", "es") == [POINTS[0]]
+    assert not is_taken(place, recording)
+    # Al extraer otra vez se guarda ya con el formato nuevo.
+    save_points(place, recording, TRANSCRIPT, "es", POINTS, "m")
+    data = json.loads(place.meeting_file.read_text(encoding="utf-8"))
+    assert data["version"] == 3 and data["sources"] == [str(recording.resolve())] and "source" not in data

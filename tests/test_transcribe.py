@@ -118,3 +118,18 @@ def test_part_without_audio_names_the_file(tools: FFmpegTools, beeps: Path, sile
                                            fake_whisper) -> None:
     with pytest.raises(TranscriptionError, match="sin audio.mp4: El archivo no tiene audio"):
         transcribe_file(tools.ffmpeg, [beeps, silent_video], WhisperConfig(), threading.Event())
+
+
+def test_meeting_from_the_previous_version_is_not_transcribed_again(
+        tools: FFmpegTools, beeps: Path, tmp_path: Path, fake_whisper) -> None:
+    calls, _ = fake_whisper
+    stat = beeps.stat()
+    place = MeetingPlace.for_recording(tmp_path / "resultados", beeps)
+    place.folder.mkdir()
+    place.meeting_file.write_text(json.dumps({
+        "version": 2, "source": str(beeps.resolve()),
+        "recording": {"size": stat.st_size, "mtime_ns": stat.st_mtime_ns}, "requested_language": "es",
+        "language": "es", "model": "large-v3-turbo", "words": [{"t": "guardado", "s": 0, "e": 1}]}),
+        encoding="utf-8")
+    result = transcribe_file(tools.ffmpeg, beeps, WhisperConfig(), threading.Event(), place=place)
+    assert calls == [] and [w.text for w in result.words] == ["guardado"]
