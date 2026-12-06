@@ -122,11 +122,13 @@ def line_doubts(words: Sequence[Word], threshold: float) -> list[list[tuple[int,
     return result
 
 
-def replace_line(transcript: Transcript, index: int, text: str) -> Transcript:
+def replace_line(transcript: Transcript, index: int, text: str,
+                 reviewed: bool = False) -> Transcript:
     """La transcripción con la frase ``index`` (de ``group_lines``) corregida a ``text``.
 
     Las palabras que no cambian conservan su tiempo; las nuevas se reparten el tiempo de
-    las que reemplazan (o el hueco donde se insertan)."""
+    las que reemplazan (o el hueco donde se insertan). Con ``reviewed``, la frase se da por
+    revisada: ninguna de sus palabras queda dudosa (pierden la confianza de Whisper)."""
     start, end = line_spans(transcript.words)[index]
     old = transcript.words[start:end]
     new = text.split()
@@ -147,6 +149,8 @@ def replace_line(transcript: Transcript, index: int, text: str) -> Transcript:
         step = (finish - begin) / (j2 - j1)
         result += [Word(word, begin + round(k * step), begin + round((k + 1) * step))
                    for k, word in enumerate(new[j1:j2])]
+    if reviewed:
+        result = [dataclasses.replace(word, prob=None) for word in result]
     words = transcript.words[:start] + tuple(result) + transcript.words[end:]
     return dataclasses.replace(transcript, words=words)
 

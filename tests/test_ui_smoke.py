@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QDialog, QLabel, QMessageBox
+from PySide6.QtWidgets import QApplication, QDialog, QLabel, QMessageBox, QPushButton
 
 from meetia.ai.extract import Point
 from meetia.ai.lmstudio import LLMCancelled, LLMError
@@ -20,7 +20,7 @@ from meetia.recycle import RecycleError
 from meetia.store import MeetingPlace, load_points, load_transcript, save_transcript
 from meetia.ui.cards import DELETE, EDIT_TEXT, MOVE_TO, PointsView
 from meetia.ui.editors import DELETE as EDITOR_DELETE
-from meetia.ui.editors import PointEditor
+from meetia.ui.editors import NEXT, LineEditor, PointEditor
 from meetia.ui.main_window import CANCEL, OTHER_NAME, REPLACE, MainWindow
 from meetia.ui.player import PlayerBar
 from meetia.ui.transcript_view import DOUBTS_ROLE
@@ -353,13 +353,21 @@ def test_a_line_of_the_transcript_can_be_corrected(app, tools: FFmpegTools, beep
     wait_until(app, lambda: window.points_found is not None)
     asked = []
 
-    def dialog(parent, title, label, text):
-        asked.append((label, text))
-        return "Hay que  revisarlo.\n", True
+    def dialog(editor) -> int:
+        asked.append((editor.info.text(), editor.original))
+        editor.editor.setPlainText("Hay que  revisarlo.\n")
+        return QDialog.DialogCode.Accepted
 
-    monkeypatch.setattr("meetia.ui.main_window.QInputDialog.getMultiLineText", dialog)
-    window.edit_line(1)
-    assert asked == [("Frase de 0:02:", "Hay que ver lo.")]
+    monkeypatch.setattr(LineEditor, "exec", dialog)
+    window.show()
+    app.processEvents()
+    # Doble clic en la frase: se escucha y se abre el editor.
+    rect = window.lines.visualItemRect(window.lines.item(1))
+    # Como con el ratón: el primer clic y después el doble clic.
+    QTest.mouseClick(window.lines.viewport(), Qt.MouseButton.LeftButton, pos=rect.center())
+    QTest.mouseDClick(window.lines.viewport(), Qt.MouseButton.LeftButton, pos=rect.center())
+    wait_until(app, lambda: asked)
+    assert asked == [("Frase de 0:02", "Hay que ver lo.")]
     assert [window.lines.item(i).text() for i in range(window.lines.count())] == [
         "0:00    Hola.", "0:02    Hay que revisarlo."]
     assert window.lines.currentRow() == 1 and window.status.text() == "Frase corregida"
@@ -373,6 +381,43 @@ def test_a_line_of_the_transcript_can_be_corrected(app, tools: FFmpegTools, beep
     saved = load_transcript(place, beeps, ["small"], "es")
     assert saved == window.transcript
     assert [p.text for p in load_points(place, beeps, "small", "es")] == ["Revisarlo"]
+
+
+def test_review_the_doubtful_lines_one_after_another(app, tools: FFmpegTools, beeps: Path,
+                                                    monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("meetia.ui.main_window.transcribe_file",
+                        lambda *a, **k: transcribe.Transcript("es", "small", (
+                            Word("Hola.", 0, 400_000, 0.99),
+                            Word("Habla", 2_000_000, 2_300_000, 0.9), Word("Sorsal.", 2_350_000, 2_500_000, 0.2),
+                            Word("Todo", 4_000_000, 4_300_000, 0.9), Word("bien.", 4_350_000, 4_500_000, 0.95),
+                            Word("Nos", 6_000_000, 6_300_000, 0.3), Word("bemos.", 6_350_000, 6_500_000, 0.4))))
+    window = MainWindow(tools)
+    played: list[int] = []
+    monkeypatch.setattr(window.player, "play_from", played.append)
+    window.open_path(beeps)
+    wait_until(app, lambda: window.transcript is not None)
+    assert window.review_button.text() == "Revisar dudosas (2)" and window.review_button.isEnabled()
+    opened = []
+
+    def fix_and_go_on(editor) -> int:
+        opened.append((editor.original, editor.underlined(), editor.next_button.isVisibleTo(editor)))
+        button = next(b for b in editor.findChildren(QPushButton) if b.text().startswith("▶"))
+        button.click()  # escuchar la frase
+        editor.editor.setPlainText({"Habla Sorsal.": "Habla Zorzal.", "Nos bemos.": "Nos vemos."}[editor.original])
+        return NEXT
+
+    monkeypatch.setattr(LineEditor, "exec", fix_and_go_on)
+    window.review_doubts()
+    assert opened == [("Habla Sorsal.", ["Sorsal."], True), ("Nos bemos.", ["Nos", "bemos."], False)]
+    assert played == [2_000_000, 6_000_000]
+    assert window.status.text() == "No quedan frases con palabras dudosas"
+    assert [window.lines.item(i).text()[8:] for i in range(4)] == [
+        "Hola.", "Habla Zorzal.", "Todo bien.", "Nos vemos."]
+    # Lo corregido a mano ya no es dudoso.
+    assert window.review_button.text() == "Revisar dudosas (0)" and not window.review_button.isEnabled()
+    window.review_doubts()
+    assert window.status.text() == "No hay palabras dudosas con la confianza elegida"
+    window.close()
 
 
 def test_doubtful_words_are_underlined_in_red(app, tools: FFmpegTools, beeps: Path,

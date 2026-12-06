@@ -77,6 +77,10 @@ def test_corrected_words_lose_their_confidence() -> None:
                                    Word("hoy.", 500, 600, 0.8)))
     fixed = replace_line(t, 0, "Hay Zorzal hoy.")
     assert [x.prob for x in fixed.words] == [0.9, None, 0.8]
+    # Revisada: nada queda dudoso, aunque el texto no cambie.
+    reviewed = replace_line(t, 0, "Hay Sorsal hoy.", reviewed=True)
+    assert [x.prob for x in reviewed.words] == [None, None, None]
+    assert [(x.text, x.start_us) for x in reviewed.words] == [(x.text, x.start_us) for x in t.words]
 
 
 def test_parts_round_trip_and_starts() -> None:

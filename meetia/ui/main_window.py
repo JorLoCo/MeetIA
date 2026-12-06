@@ -73,7 +73,7 @@ from meetia.store import (
     save_points,
 )
 from meetia.ui.cards import PointsView
-from meetia.ui.editors import DELETE, PointEditor
+from meetia.ui.editors import DELETE, NEXT, LineEditor, PointEditor
 from meetia.ui.player import PlayerBar
 from meetia.ui.tasks import BackgroundTasks
 from meetia.ui.transcript_view import DOUBTS_ROLE, LineDelegate
@@ -103,6 +103,7 @@ REPLACE, OTHER_NAME, CANCEL = "reemplazar", "otro nombre", "cancelar"
 LABELS = {c.key: c.label for c in CATEGORIES}
 EDIT_LINE = "Corregir la frase…"
 TIME_GAP = "    "  # entre el minuto y el texto de cada frase
+LINES_HELP = "Clic para escuchar · doble clic, Enter o F2 para corregir"
 NO_POINTS_YET ="Pulsa «Extraer puntos» para buscar los puntos importantes de la reunión."
 
 
@@ -182,8 +183,14 @@ class MainWindow(QMainWindow):
         hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.lines = QListWidget()
         self.lines.setWordWrap(True)
-        self.lines.setToolTip("Clic en una frase para escucharla, clic derecho para corregirla")
+        self.lines.setToolTip(LINES_HELP)
         self.lines.itemClicked.connect(self._play_item)
+        # Doble clic o Enter (y F2) abren el editor de la frase.
+        self.lines.itemActivated.connect(
+            lambda item: self._later(lambda row=self.lines.row(item): self.edit_line(row)))
+        QShortcut(QKeySequence(Qt.Key.Key_F2), self.lines,
+                  lambda: self._later(lambda: self.edit_line(self.lines.currentRow())),
+                  context=Qt.ShortcutContext.WidgetShortcut)
         self.lines.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.lines.customContextMenuRequested.connect(self._line_menu)
         self.lines.setItemDelegate(LineDelegate(self.lines))
@@ -200,11 +207,17 @@ class MainWindow(QMainWindow):
         doubt_label = QLabel("Palabras dudosas: confianza menor a")
         doubt_label.setToolTip(self.doubt.toolTip())
         doubt_label.setObjectName("hintSmall")
+        self.review_button = QPushButton("Revisar dudosas")
+        self.review_button.setToolTip("Corrige una tras otra las frases con palabras dudosas, "
+                                      "desde la frase marcada")
+        self.review_button.clicked.connect(self.review_doubts)
+        self.review_button.setEnabled(False)
         doubt_row = QHBoxLayout()
         doubt_row.setContentsMargins(0, 6, 0, 0)
         doubt_row.addStretch(1)
         doubt_row.addWidget(doubt_label)
         doubt_row.addWidget(self.doubt)
+        doubt_row.addWidget(self.review_button)
         self.transcript_tab = QWidget()
         transcript_layout = QVBoxLayout(self.transcript_tab)
         transcript_layout.setContentsMargins(0, 0, 0, 0)
@@ -405,6 +418,8 @@ class MainWindow(QMainWindow):
         self._transcript_lines = []
         self.points_found = None
         self.lines.clear()
+        self.review_button.setText("Revisar dudosas")
+        self.review_button.setEnabled(False)
         self.points.show_points([], NO_POINTS_YET)
         self.tabs.setCurrentWidget(self.transcript_tab)
         self.stack.setCurrentIndex(0)
@@ -485,21 +500,50 @@ class MainWindow(QMainWindow):
             self.status.setText(f"{len(lines)} frases · {format_time(transcript.duration_us)}{parts} "
                                 f"· {transcript.model}")
 
+    def _line_doubts(self) -> list[list[tuple[int, int]]]:
+        """Dónde están las palabras dudosas de cada frase, con el umbral elegido."""
+        if self.transcript is None:
+            return []
+        return line_doubts(self.transcript.words, self.doubt.value() / 100)
+
+    def _doubtful_words(self, index: int) -> list[str]:
+        doubts = self._line_doubts()
+        if not 0 <= index < len(doubts):
+            return []
+        text = self._transcript_lines[index].text
+        return [text[a:b] for a, b in doubts[index]]
+
+    def _next_doubtful(self, after: int) -> int | None:
+        """La primera frase después de ``after`` con alguna palabra dudosa."""
+        return next((i for i, ranges in enumerate(self._line_doubts()) if i > after and ranges), None)
+
     def _mark_doubts(self) -> None:
         """Subraya en cada frase las palabras con menos confianza que la elegida (las
         transcripciones guardadas sin confianza se ven sin subrayar)."""
         if self.transcript is None:
             return
-        doubts = line_doubts(self.transcript.words, self.doubt.value() / 100)
+        doubts = self._line_doubts()
         for row, (line, ranges) in enumerate(zip(self._transcript_lines, doubts)):
             item = self.lines.item(row)
             offset = len(format_time(line.start_us) + TIME_GAP)
             item.setData(DOUBTS_ROLE, [(offset + a, offset + b) for a, b in ranges])
             words = ", ".join(f"«{line.text[a:b]}»" for a, b in ranges)
             # Sin dudosas, la ayuda general de la lista.
-            item.setData(Qt.ItemDataRole.ToolTipRole,
-                         f"Clic para escuchar, clic derecho para corregir\nDudosas: {words}"
-                         if ranges else None)
+            item.setData(Qt.ItemDataRole.ToolTipRole, f"{LINES_HELP}\nDudosas: {words}" if ranges else None)
+        count = sum(1 for ranges in doubts if ranges)
+        self.review_button.setText(f"Revisar dudosas ({count})")
+        self.review_button.setEnabled(count > 0)
+
+    def review_doubts(self) -> None:
+        """Corrige, una tras otra, las frases con palabras dudosas desde la marcada."""
+        current = self.lines.currentRow()
+        start = current if self._doubtful_words(current) else self._next_doubtful(current)
+        if start is None:
+            start = self._next_doubtful(-1)  # desde el principio
+        if start is None:
+            self.status.setText("No hay palabras dudosas con la confianza elegida")
+            return
+        self.edit_line(start)
 
     def _doubt_changed(self, percent: int) -> None:
         remember_doubt_percent(percent)
@@ -512,22 +556,43 @@ class MainWindow(QMainWindow):
             return
         row = self.lines.row(item)
         menu = QMenu(self.lines)
-        menu.addAction(EDIT_LINE, lambda: self.edit_line(row))
+        menu.addAction(EDIT_LINE, lambda: self._later(lambda: self.edit_line(row)))
         menu.exec(self.lines.viewport().mapToGlobal(pos))
         menu.deleteLater()
 
+    @staticmethod
+    def _later(action) -> None:
+        """Corregir vuelve a llenar la lista: no se hace mientras la lista atiende un clic."""
+        QTimer.singleShot(0, action)
+
     def edit_line(self, index: int) -> None:
-        """Corrige el texto de una frase y lo guarda en el .meetia y en la transcripción en
+        """Abre la frase en el editor; con «Guardar y siguiente dudosa», sigue con la
+        siguiente frase con palabras dudosas hasta que se cierre."""
+        while self.transcript is not None and 0 <= index < len(self._transcript_lines):
+            line = self._transcript_lines[index]
+            self.lines.setCurrentRow(index)
+            self.lines.scrollToItem(self.lines.item(index), QAbstractItemView.ScrollHint.PositionAtCenter)
+            dialog = LineEditor(line.start_us, line.text, self._doubtful_words(index),
+                                self.player.play_from, self._next_doubtful(index) is not None, self)
+            code = dialog.exec()
+            if code not in (QDialog.DialogCode.Accepted, NEXT):
+                return
+            # Guardar la da por revisada: también sin cambios, si tenía palabras dudosas.
+            if dialog.text and (dialog.text != line.text or self._doubtful_words(index)):
+                self._correct_line(index, dialog.text)
+            if code != NEXT:
+                return
+            following = self._next_doubtful(index)
+            if following is None:
+                self.status.setText("No quedan frases con palabras dudosas")
+                return
+            index = following
+
+    def _correct_line(self, index: int, text: str) -> None:
+        """Cambia el texto de una frase y lo guarda en el .meetia y en la transcripción en
         texto; los puntos ya extraídos se conservan."""
-        if self.transcript is None or not 0 <= index < len(self._transcript_lines):
-            return
-        line = self._transcript_lines[index]
-        text, ok = QInputDialog.getMultiLineText(
-            self, "Corregir la frase", f"Frase de {format_time(line.start_us)}:", line.text)
-        text = " ".join(text.split())
-        if not ok or not text or text == line.text:
-            return
-        self.transcript = replace_line(self.transcript, index, text)
+        assert self.transcript is not None
+        self.transcript = replace_line(self.transcript, index, text, reviewed=True)
         scroll = self.lines.verticalScrollBar().value()
         self.show_transcript(self.transcript)
         self.lines.setCurrentRow(min(index, self.lines.count() - 1))
