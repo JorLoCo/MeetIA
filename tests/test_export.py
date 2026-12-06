@@ -1,5 +1,6 @@
 """Exportar los puntos de una reunión."""
 
+import dataclasses
 from datetime import date
 from pathlib import Path
 
@@ -58,6 +59,18 @@ def test_html_has_colored_cards_and_escapes_text() -> None:
     assert '--accent: #2b8a3e; --bg: #ebf8ee' in page  # decisiones, como en la app
     assert '<span class="time">0:14</span><span>Pagar con tarjeta y transferencia.</span>' in page
     assert "¿&lt;script&gt; o &amp; ?" in page and "<script>" not in page
+
+
+def test_main_points_go_first_and_stay_in_their_category() -> None:
+    points = [POINTS[0], dataclasses.replace(POINTS[1], main=True), POINTS[2]]
+    text = to_markdown(INFO, points)
+    assert text.index("## Lo principal\n\n- [0:31] La web debe verse bien en móviles.\n") \
+        < text.index("## Requerimientos\n\n- [0:14] Pagar con tarjeta y transferencia.\n"
+                     "- [0:31] La web debe verse bien en móviles.\n")
+    assert "3 puntos" in text
+    page = to_html(INFO, points)
+    assert page.index('<section class="card main"') < page.index("Requerimientos (2)")
+    assert page.count('class="card main"') == 1 and "Lo principal (1)" in page
 
 
 def test_html_without_points() -> None:

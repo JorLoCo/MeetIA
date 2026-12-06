@@ -8,7 +8,7 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QMouseEvent
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QScrollArea, QVBoxLayout, QWidget
 
-from meetia.ai.extract import CATEGORIES, Category, Point
+from meetia.ai.extract import MAIN, Category, Point, sections
 from meetia.core.colors import COLORS, TEXT_COLOR
 from meetia.core.transcript import format_time
 
@@ -89,21 +89,22 @@ class PointsView(QScrollArea):
         columns = [QVBoxLayout(), QVBoxLayout()]
         heights = [0, 0]
         self.cards = []
-        for category in CATEGORIES:
-            items = [p for p in points if p.category == category.key]
-            if not items:
-                continue
+        outer = QVBoxLayout(content)
+        outer.setContentsMargins(0, 8, 4, 8)
+        outer.setSpacing(12)
+        for category, items in sections(points):
             card = CategoryCard(category, items)
             for row in card.rows:
                 row.clicked.connect(self.play_requested.emit)
             self.cards.append(card)
+            if category is MAIN:  # a todo el ancho, encima de las columnas
+                outer.addWidget(card)
+                continue
             # Altura estimada: título más cada punto según su largo.
             column = heights.index(min(heights))
             heights[column] += 2 + sum(1 + len(p.text) // 60 for p in items)
             columns[column].addWidget(card)
 
-        outer = QVBoxLayout(content)
-        outer.setContentsMargins(0, 8, 4, 8)
         if self.cards:
             grid = QHBoxLayout()
             grid.setSpacing(12)

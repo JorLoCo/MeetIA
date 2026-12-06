@@ -20,7 +20,7 @@ from meetia.store import (
 )
 
 TRANSCRIPT = Transcript("es", "large-v3-turbo", (Word("Hola", 0, 500_000),))
-POINTS = [Point("tareas", "Enviar el presupuesto", 0),
+POINTS = [Point("tareas", "Enviar el presupuesto", 0, main=True),
           Point("dudas", "¿Envíos internacionales?", 3 * 3600 * 1_000_000)]
 
 
@@ -200,7 +200,8 @@ def test_meeting_saved_by_the_previous_version_still_opens(recording: Path, plac
 
     assert meeting_source(place.meeting_file) == ([recording.resolve()], "es")
     assert load_transcript(place, [recording], ["large-v3-turbo"], "es") == TRANSCRIPT
-    assert load_points(place, recording, "large-v3-turbo", "es") == [POINTS[0]]
+    assert load_points(place, recording, "large-v3-turbo", "es") == [
+        Point("tareas", "Enviar el presupuesto", 0)]  # sin «Lo principal»
     assert not is_taken(place, recording)
     # Al extraer otra vez se guarda ya con el formato nuevo.
     save_points(place, recording, TRANSCRIPT, "es", POINTS, "m")

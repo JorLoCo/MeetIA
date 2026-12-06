@@ -1,5 +1,6 @@
 """Extracción de puntos con el modelo simulado (sin LM Studio)."""
 
+import dataclasses
 import threading
 
 import pytest
@@ -8,6 +9,9 @@ from meetia.ai import extract
 from meetia.ai.extract import (
     CATEGORIES,
     CHARS_PER_TOKEN,
+    MAIN_MIN,
+    MAIN_OUTPUT_TOKENS,
+    MAIN_SCHEMA,
     MAX_CHUNK_CHARS,
     SCHEMA,
     SYSTEM_PROMPT,
@@ -17,11 +21,14 @@ from meetia.ai.extract import (
     chunk_chars,
     extract_points,
     format_chunk,
+    format_listing,
     locate,
+    mark_main,
     merge_points,
     output_tokens,
     parse_answer,
     parse_time,
+    sections,
     split_chunks,
 )
 from meetia.ai.lmstudio import LLMCancelled, LLMConfig, LLMTruncated
@@ -169,8 +176,11 @@ def test_extract_points_joins_chunks(monkeypatch: pytest.MonkeyPatch) -> None:
     points = extract_points(lines, CONFIG, threading.Event(), progress.append, statuses.append)
 
     assert len(calls) > 1 and all(len(c) < chunk_chars(4096) + 100 for c in calls)
-    assert progress[0] == 0.0 and progress[-1] == 1.0 and len(progress) == len(calls) + 1
-    assert statuses[-1].endswith(f"(parte {len(calls)} de {len(calls)})…")
+    # Con 5 puntos o menos no hay segunda pasada.
+    assert len(calls) + 1 <= MAIN_MIN
+    assert progress[0] == 0.0 and progress[-1] == 1.0 and len(progress) == len(calls) + 2
+    assert statuses[-2].endswith(f"(parte {len(calls)} de {len(calls)})…")
+    assert statuses[-1] == "Eligiendo lo principal…"
     tareas = [p for p in points if p.category == "tareas"]
     assert tareas == [Point("tareas", "Preparar la demo para el cliente", 0)]
     decisiones = [p for p in points if p.category == "decisiones"]
@@ -214,6 +224,76 @@ def test_truncated_answer_is_retried_in_halves(monkeypatch: pytest.MonkeyPatch) 
     points = extract_points(lines, CONFIG, threading.Event())
     assert sizes == [8, 4, 2, 2, 4, 2, 2]
     assert len(points) == 4
+
+
+MANY = [Point("tareas", text, n * 60 * S) for n, text in enumerate(DISTINCT + [
+    "Revisar contratos pendientes", "Llamar al proveedor eléctrico", "Diseñar nuevas tarjetas",
+    "Actualizar manuales técnicos", "Probar impresoras térmicas", "Ordenar facturas viejas"], 1)]
+
+
+def test_main_points_are_chosen_by_number(monkeypatch: pytest.MonkeyPatch) -> None:
+    asked: list[list[dict]] = []
+
+    def fake(config, messages, schema, cancel):
+        asked.append(messages)
+        assert schema is MAIN_SCHEMA and config.max_tokens == MAIN_OUTPUT_TOKENS
+        # Repetidos, fuera de rango, booleanos y de más: solo cuentan los 10 primeros válidos.
+        return {"principales": [3, 3, 0, 13, True, "2", 12, 1, 2, 4, 5, 6, 7, 8, 9, 10, 11]}
+
+    monkeypatch.setattr(extract, "chat_json", fake)
+    marked = mark_main(MANY, CONFIG, threading.Event())
+    assert [p.main for p in marked] == [True] * 9 + [False, False, True]
+    assert [dataclasses.replace(p, main=False) for p in marked] == MANY
+    listing = asked[0][1]["content"]
+    assert listing.splitlines()[1] == "1. [1:00] (Tareas) Migrar la base de datos"
+    assert format_listing(MANY[:1]) in listing
+
+
+def test_few_points_need_no_second_pass(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(extract, "chat_json", lambda *a: pytest.fail("no debía preguntar"))
+    assert mark_main(MANY[:MAIN_MIN], CONFIG, threading.Event()) == MANY[:MAIN_MIN]
+
+
+def test_failed_second_pass_keeps_the_points(monkeypatch: pytest.MonkeyPatch) -> None:
+    def fails(*args):
+        raise LLMTruncated("cortada")
+
+    monkeypatch.setattr(extract, "chat_json", fails)
+    assert mark_main(MANY, CONFIG, threading.Event()) == MANY
+
+    def cancelled(*args):
+        raise LLMCancelled("Cancelado")
+
+    monkeypatch.setattr(extract, "chat_json", cancelled)
+    with pytest.raises(LLMCancelled):
+        mark_main(MANY, CONFIG, threading.Event())
+
+
+def test_extract_points_marks_the_main_ones(monkeypatch: pytest.MonkeyPatch) -> None:
+    lines = [line(i * 60) for i in range(12)]
+
+    def fake(config, messages, schema, cancel):
+        if schema is MAIN_SCHEMA:
+            return {"principales": [2]}
+        return {"puntos": [{"minuto": f"{n}:00", "texto": p.text, "apartado": "tareas"}
+                           for n, p in enumerate(MANY)]}
+
+    monkeypatch.setattr(extract, "chat_json", fake)
+    points = extract_points(lines, CONFIG, threading.Event())
+    assert [p.text for p in points if p.main] == [MANY[1].text]
+
+
+def test_sections_put_the_main_points_first() -> None:
+    points = [Point("tareas", "Enviar el presupuesto", 90 * S, main=True),
+              Point("requerimientos", "Pagar con tarjeta", 30 * S),
+              Point("decisiones", "Usar Stripe", 10 * S, main=True)]
+    assert [(c.key, [p.text for p in items]) for c, items in sections(points)] == [
+        ("principal", ["Usar Stripe", "Enviar el presupuesto"]),
+        ("requerimientos", ["Pagar con tarjeta"]),
+        ("decisiones", ["Usar Stripe"]),
+        ("tareas", ["Enviar el presupuesto"]),
+    ]
+    assert sections(points[1:2]) == [(CATEGORIES[0], points[1:2])]
 
 
 def test_cancel_before_asking(monkeypatch: pytest.MonkeyPatch) -> None:

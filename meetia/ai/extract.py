@@ -19,7 +19,14 @@ import unicodedata
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 
-from meetia.ai.lmstudio import LLMCancelled, LLMConfig, LLMTruncated, chat_json, prepare_model
+from meetia.ai.lmstudio import (
+    LLMCancelled,
+    LLMConfig,
+    LLMError,
+    LLMTruncated,
+    chat_json,
+    prepare_model,
+)
 from meetia.core.transcript import US_PER_SECOND, Line, format_time
 
 
@@ -60,6 +67,9 @@ CATEGORIES = (
              "No se sabe si las devoluciones las aprueba el almacén o la tienda"),
 )
 _ORDER = {c.key: i for i, c in enumerate(CATEGORIES)}
+# Sección que va antes de los apartados: repite los puntos marcados como principales.
+MAIN = Category("principal", "Lo principal",
+                "lo que debe saber alguien que no estuvo en la reunión", "")
 
 
 @dataclass(frozen=True, slots=True)
@@ -67,6 +77,20 @@ class Point:
     category: str  # Category.key
     text: str
     start_us: int
+    main: bool = False  # elegido para «Lo principal»
+
+
+def sections(points: Sequence[Point]) -> list[tuple[Category, list[Point]]]:
+    """«Lo principal», si hay puntos marcados, y después los apartados con puntos, en el
+    orden de CATEGORIES; dentro de cada uno, por minuto."""
+    by_time = sorted(points, key=lambda p: p.start_us)
+    main = [p for p in by_time if p.main]
+    groups = [(MAIN, main)] if main else []
+    for category in CATEGORIES:
+        items = [p for p in by_time if p.category == category.key]
+        if items:
+            groups.append((category, items))
+    return groups
 
 
 # Tokens de la respuesta, unos 40 por punto: un trozo más grande trae más puntos.
@@ -269,6 +293,56 @@ def _ask(config: LLMConfig, lines: Sequence[Line], cancel: threading.Event) -> l
     return parse_answer(answer, lines)
 
 
+MAIN_MIN = 5
+MAIN_MAX = 10
+MAIN_OUTPUT_TOKENS = 256
+MAIN_PROMPT = (
+    "Recibes la lista numerada de los puntos que salieron de una reunión de trabajo, cada "
+    "uno con su minuto y su apartado. Elige los más importantes, entre "
+    f"{MAIN_MIN} y {MAIN_MAX}: {MAIN.meaning}. Prefiere decisiones tomadas, requerimientos "
+    "clave, compromisos con fecha y riesgos graves; deja fuera detalles y lo que se repite. "
+    "Devuelve solo sus números."
+)
+MAIN_SCHEMA = {
+    "type": "object",
+    "properties": {"principales": {"type": "array", "items": {"type": "integer"}}},
+    "required": ["principales"],
+    "additionalProperties": False,
+}
+_LABELS = {c.key: c.label for c in CATEGORIES}
+
+
+def format_listing(points: Sequence[Point]) -> str:
+    return "\n".join(f"{n}. [{format_time(p.start_us)}] ({_LABELS[p.category]}) {p.text}"
+                     for n, p in enumerate(points, 1))
+
+
+def mark_main(points: Sequence[Point], config: LLMConfig, cancel: threading.Event) -> list[Point]:
+    """Segunda pasada: el modelo elige de la lista los puntos de «Lo principal».
+
+    Con pocos puntos no hace falta (sería repetirlos todos). Si esta pasada falla, los
+    puntos se devuelven sin marcar: ya se extrajeron y no se pierden."""
+    if len(points) <= MAIN_MIN:
+        return list(points)
+    messages = [{"role": "system", "content": MAIN_PROMPT},
+                {"role": "user", "content": "Puntos:\n" + format_listing(points)}]
+    try:
+        answer = chat_json(dataclasses.replace(config, max_tokens=MAIN_OUTPUT_TOKENS),
+                           messages, MAIN_SCHEMA, cancel)
+    except LLMCancelled:
+        raise
+    except LLMError:
+        return list(points)
+    chosen: list[int] = []
+    numbers = answer.get("principales")
+    for number in numbers if isinstance(numbers, list) else []:
+        if (isinstance(number, int) and not isinstance(number, bool)
+                and 1 <= number <= len(points) and number - 1 not in chosen):
+            chosen.append(number - 1)
+    picked = set(chosen[:MAIN_MAX])
+    return [dataclasses.replace(p, main=True) if i in picked else p for i, p in enumerate(points)]
+
+
 def extract_points(
     lines: Sequence[Line],
     config: LLMConfig,
@@ -284,11 +358,17 @@ def extract_points(
     config = dataclasses.replace(config, max_tokens=output_tokens(context))
     chunks = split_chunks(lines, chunk_chars(context))
     found: list[Point] = []
+    steps = len(chunks) + 1  # y la pasada de «Lo principal»
     on_progress(0.0)
     for index, chunk in enumerate(chunks):
         if cancel.is_set():
             raise LLMCancelled("Cancelado")
         on_status(f"Buscando puntos importantes (parte {index + 1} de {len(chunks)})…")
         found.extend(_ask(config, chunk, cancel))
-        on_progress((index + 1) / len(chunks))
-    return merge_points(found)
+        on_progress((index + 1) / steps)
+    if cancel.is_set():
+        raise LLMCancelled("Cancelado")
+    on_status("Eligiendo lo principal…")
+    points = mark_main(merge_points(found), config, cancel)
+    on_progress(1.0)
+    return points

@@ -459,6 +459,15 @@ def test_points_view_without_points(app) -> None:
     assert view.widget().findChild(QLabel).text() == "Nada por aquí"
 
 
+def test_main_points_card_goes_first_across_both_columns(app) -> None:
+    view = PointsView()
+    view.show_points([Point("ideas", "Una idea", 0), Point("tareas", "Enviar el plano", 5, main=True)])
+    assert [card.title.text() for card in view.cards] == ["Lo principal (1)", "Ideas (1)", "Tareas (1)"]
+    outer = view.widget().layout()
+    assert outer.itemAt(0).widget() is view.cards[0]  # fuera de las columnas
+    assert [r.text_label.text() for r in view.rows] == ["Enviar el plano", "Una idea", "Enviar el plano"]
+
+
 def test_long_meeting_times_survive_the_click_signal(app) -> None:
     view = PointsView()
     three_hours = 3 * 3600 * 1_000_000

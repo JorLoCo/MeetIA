@@ -199,7 +199,8 @@ def load_points(place: MeetingPlace, parts: Recording, model: str, language: str
     if data is None or not isinstance(data.get("points"), list):
         return None
     try:
-        return [Point(str(p["c"]), str(p["t"]), int(p["s"])) for p in data["points"]]
+        return [Point(str(p["c"]), str(p["t"]), int(p["s"]), p.get("p") is True)
+                for p in data["points"]]
     except (KeyError, TypeError, ValueError):
         log.warning("Puntos guardados ilegibles en %s", place.meeting_file)
         return None
@@ -212,7 +213,8 @@ def save_points(place: MeetingPlace, parts: Recording, transcript: Transcript, l
     if data is None:
         save_transcript(place, parts, transcript, language)
         data = _new_meeting(parts, transcript, language)
-    data["points"] = [{"c": p.category, "t": p.text, "s": p.start_us} for p in points]
+    data["points"] = [{"c": p.category, "t": p.text, "s": p.start_us} | ({"p": True} if p.main else {})
+                      for p in points]
     data["points_model"] = llm_model
     data["points_saved"] = datetime.now().isoformat(timespec="seconds")
     saved = _write(place.meeting_file, data)

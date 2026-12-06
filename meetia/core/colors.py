@@ -2,6 +2,7 @@
 
 # Apartado -> (color de acento, fondo de la tarjeta).
 COLORS = {
+    "principal": ("#343a40", "#eef0f2"),
     "requerimientos": ("#3a56d4", "#eef1ff"),
     "advertencias": ("#d9480f", "#fff1e8"),
     "ideas": ("#a86b00", "#fff8e1"),

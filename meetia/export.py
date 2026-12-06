@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 
-from meetia.ai.extract import CATEGORIES, Category, Point
+from meetia.ai.extract import MAIN, Point, sections
 from meetia.core.colors import COLORS, TEXT_COLOR
 from meetia.core.transcript import Transcript, format_time, group_lines
 
@@ -29,16 +29,6 @@ def meeting_info(path: Path, transcript: Transcript) -> MeetingInfo:
     return MeetingInfo(path.stem, date.fromtimestamp(path.stat().st_mtime), transcript.duration_us)
 
 
-def grouped(points: Sequence[Point]) -> list[tuple[Category, list[Point]]]:
-    """Apartados con puntos, en el orden de CATEGORIES, y sus puntos por minuto."""
-    groups = []
-    for category in CATEGORIES:
-        items = sorted((p for p in points if p.category == category.key), key=lambda p: p.start_us)
-        if items:
-            groups.append((category, items))
-    return groups
-
-
 def summary(info: MeetingInfo, points: Sequence[Point]) -> str:
     count = f"{len(points)} punto" + ("" if len(points) == 1 else "s")
     return f"{info.day.isoformat()} · {format_time(info.duration_us)} · {count}"
@@ -46,7 +36,7 @@ def summary(info: MeetingInfo, points: Sequence[Point]) -> str:
 
 def to_markdown(info: MeetingInfo, points: Sequence[Point]) -> str:
     out = [f"# {info.title}", "", summary(info, points), ""]
-    for category, items in grouped(points):
+    for category, items in sections(points):
         out += [f"## {category.label}", ""]
         out += [f"- [{format_time(p.start_us)}] {p.text}" for p in items]
         out.append("")
@@ -64,6 +54,7 @@ h1 {{ font-size: 24px; margin: 0 0 4px; }}
 .cards {{ columns: 2 360px; column-gap: 16px; }}
 .card {{ break-inside: avoid; background: var(--bg); border-left: 5px solid var(--accent);
         border-radius: 3px 10px 10px 3px; padding: 12px 14px; margin: 0 0 16px; }}
+.card.main {{ column-span: all; }}
 .card h2 {{ color: var(--accent); font-size: 16px; margin: 0 0 6px; }}
 .card ul {{ list-style: none; margin: 0; padding: 0; }}
 .card li {{ display: flex; gap: 12px; padding: 3px 0; line-height: 1.4; }}
@@ -84,9 +75,10 @@ def to_html(info: MeetingInfo, points: Sequence[Point]) -> str:
            f'<p class="meta">{esc(summary(info, points))}</p>']
     if points:
         out.append('<div class="cards">')
-        for category, items in grouped(points):
+        for category, items in sections(points):
             accent, background = COLORS[category.key]
-            out.append(f'<section class="card" style="--accent: {accent}; --bg: {background}">')
+            kind = "card main" if category is MAIN else "card"
+            out.append(f'<section class="{kind}" style="--accent: {accent}; --bg: {background}">')
             out.append(f"<h2>{esc(category.label)} ({len(items)})</h2>")
             out.append("<ul>")
             out += [f'<li><span class="time">{format_time(p.start_us)}</span>'
