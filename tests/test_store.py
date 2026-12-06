@@ -11,6 +11,7 @@ from meetia.store import (
     load_points,
     load_transcript,
     meeting_file,
+    points_files,
     save_points,
     save_transcript,
     transcript_file,
@@ -42,6 +43,7 @@ def test_meeting_is_saved_in_the_destination_folder(recording: Path, folder: Pat
     assert load_points(folder, recording, "large-v3-turbo", "es") == POINTS
     assert load_transcript(folder, recording, ["large-v3-turbo"], "es") == TRANSCRIPT
     assert sorted(f.name for f in folder.iterdir()) == [
+        "reunión del lunes - puntos.html", "reunión del lunes - puntos.md",
         "reunión del lunes - transcripción.txt", "reunión del lunes.meetia"]
     data = json.loads(meeting_file(folder, recording).read_text(encoding="utf-8"))
     assert data["points_model"] == "qwen2.5-7b-instruct" and data["source"] == str(recording.resolve())
@@ -62,6 +64,19 @@ def test_transcript_text_file(recording: Path, folder: Path) -> None:
 def test_points_without_transcript_also_write_the_text_file(recording: Path, folder: Path) -> None:
     save_points(folder, recording, TRANSCRIPT, "es", POINTS, "m")
     assert transcript_file(folder, recording).read_text(encoding="utf-8").endswith("0:00    Hola\n")
+
+
+def test_points_are_saved_in_the_export_formats(recording: Path, folder: Path) -> None:
+    save_points(folder, recording, TRANSCRIPT, "es", POINTS, "m")
+    markdown, page = points_files(folder, recording)
+    text = markdown.read_text(encoding="utf-8")
+    assert text.startswith("# reunión del lunes\n")
+    assert "- [0:00] Enviar el presupuesto" in text and "- [3:00:00] ¿Envíos internacionales?" in text
+    html = page.read_text(encoding="utf-8")
+    assert html.startswith("<!DOCTYPE html>") and "Enviar el presupuesto" in html
+    # Extraer de nuevo los reemplaza.
+    save_points(folder, recording, TRANSCRIPT, "es", [], "m")
+    assert "No se encontraron puntos importantes" in markdown.read_text(encoding="utf-8")
 
 
 def test_no_points_found_is_remembered(recording: Path, folder: Path) -> None:

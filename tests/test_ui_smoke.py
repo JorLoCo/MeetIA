@@ -185,7 +185,7 @@ def test_reopened_meeting_shows_its_saved_points(app, tools: FFmpegTools, beeps:
     window.close()
 
 
-def test_export_points(app, tools: FFmpegTools, beeps: Path, tmp_path: Path,
+def test_export_points(app, tools: FFmpegTools, beeps: Path, tmp_path: Path, destination: Path,
                        monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("meetia.ui.main_window.transcribe_file",
                         lambda *a, **k: transcribe.Transcript("es", "small", (Word("Hola.", 0, 1),)))
@@ -206,8 +206,12 @@ def test_export_points(app, tools: FFmpegTools, beeps: Path, tmp_path: Path,
     window.start_extraction()
     wait_until(app, lambda: window.points_found is not None)
     assert window.export_button.isEnabled()
+    # Lo de la reunión ya quedó en la carpeta de destino, junto a nada más.
+    assert sorted(f.name for f in destination.iterdir()) == [
+        "reunión del lunes - puntos.html", "reunión del lunes - puntos.md",
+        "reunión del lunes - transcripción.txt", "reunión del lunes.meetia"]
     window.export()
-    assert asked["suggested"].endswith("reunión del lunes - puntos.md")
+    assert asked["suggested"] == str(destination / "reunión del lunes - puntos.md")
     text = (tmp_path / "exportado.md").read_text(encoding="utf-8")
     assert text.startswith("# reunión del lunes\n") and "- [1:05] Revisar los textos" in text
     assert window.status.text() == "Puntos exportados a exportado.md"

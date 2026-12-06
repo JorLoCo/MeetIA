@@ -19,7 +19,7 @@ from pathlib import Path
 
 from meetia.ai.extract import Point
 from meetia.core.transcript import Transcript
-from meetia.export import meeting_info, transcript_text
+from meetia.export import meeting_info, to_html, to_markdown, transcript_text
 
 log = logging.getLogger(__name__)
 
@@ -135,4 +135,14 @@ def save_points(folder: Path, path: Path, transcript: Transcript, language: str,
     data["points"] = [{"c": p.category, "t": p.text, "s": p.start_us} for p in points]
     data["points_model"] = llm_model
     data["points_saved"] = datetime.now().isoformat(timespec="seconds")
-    return _write(meeting_file(folder, path), data)
+    saved = _write(meeting_file(folder, path), data)
+    info = meeting_info(path, transcript)
+    markdown, page = points_files(folder, path)
+    saved = _write_text(markdown, to_markdown(info, points)) and saved
+    return _write_text(page, to_html(info, points)) and saved
+
+
+def points_files(folder: Path, path: Path) -> tuple[Path, Path]:
+    """Los puntos en los dos formatos de «Exportar…»: Markdown y la página con colores."""
+    stem = f"{base_name(path)} - puntos"
+    return folder / f"{stem}.md", folder / f"{stem}.html"

@@ -347,7 +347,8 @@ class MainWindow(QMainWindow):
     def export(self) -> None:
         if self.points_found is None or self.transcript is None or self._path is None:
             return
-        suggested = self._path.with_name(f"{self._path.stem} - puntos.md")
+        folder = self.destination or self._path.parent
+        suggested = folder / f"{self._path.stem} - puntos.md"
         name, chosen = QFileDialog.getSaveFileName(self, "Exportar puntos", str(suggested),
                                                    EXPORT_FILTERS)
         if not name:
