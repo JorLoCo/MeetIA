@@ -6,7 +6,7 @@ import threading
 from pathlib import Path
 
 from PySide6.QtCore import QObject, Qt, Signal
-from PySide6.QtGui import QDragEnterEvent, QDropEvent
+from PySide6.QtGui import QDragEnterEvent, QDropEvent, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QComboBox,
     QFileDialog,
@@ -35,6 +35,7 @@ from meetia.media.transcribe import (
     WhisperConfig,
     transcribe_file,
 )
+from meetia.ui.player import PlayerBar
 from meetia.ui.tasks import BackgroundTasks
 
 STYLE = """
@@ -45,6 +46,7 @@ QMainWindow { background: #f6f7fb; }
 QPushButton { padding: 6px 14px; border-radius: 6px; background: #4361ee; color: white; }
 QPushButton:disabled { background: #b8c0e8; }
 QPushButton#cancel { background: #ef476f; }
+#position { color: #4a4e69; }
 QListWidget { background: white; border: 1px solid #dde1ee; border-radius: 8px; font-size: 14px; }
 QListWidget::item { padding: 6px; border-bottom: 1px solid #f0f1f6; }
 QTabWidget::pane { border: none; }
@@ -115,8 +117,11 @@ class MainWindow(QMainWindow):
         hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.lines = QListWidget()
         self.lines.setWordWrap(True)
+        self.lines.setToolTip("Clic en una frase para escucharla")
+        self.lines.itemClicked.connect(self._play_item)
         self.points = QListWidget()
         self.points.setWordWrap(True)
+        self.points.itemClicked.connect(self._play_item)
         self.tabs = QTabWidget()
         self.tabs.addTab(self.lines, "Transcripción")
         self.tabs.addTab(self.points, "Puntos")
@@ -129,6 +134,9 @@ class MainWindow(QMainWindow):
         layout.addLayout(top)
         layout.addLayout(status_row)
         layout.addWidget(self.stack, 1)
+        self.player = PlayerBar()
+        layout.addWidget(self.player)
+        QShortcut(QKeySequence(Qt.Key.Key_Space), self, self.player.toggle)
         central = QWidget()
         central.setLayout(layout)
         self.setCentralWidget(central)
@@ -171,6 +179,7 @@ class MainWindow(QMainWindow):
         self.tabs.setCurrentWidget(self.lines)
         self.stack.setCurrentIndex(0)
         self.setWindowTitle(f"MeetIA — {path.name}")
+        self.player.set_source(path)
         self._start_transcription(path)
 
     # --- Transcribir --------------------------------------------------------------
@@ -304,6 +313,11 @@ class MainWindow(QMainWindow):
             self.status.setText("No se encontraron puntos importantes")
         self.tabs.setCurrentWidget(self.points)
 
+    def _play_item(self, item: QListWidgetItem) -> None:
+        start_us = item.data(Qt.ItemDataRole.UserRole)
+        if start_us is not None:
+            self.player.play_from(int(start_us))
+
     def cancel(self) -> None:
         if self._job_cancel is not None:
             self._job_cancel.set()
@@ -325,4 +339,5 @@ class MainWindow(QMainWindow):
         if self._job_cancel is not None:
             self._job_cancel.set()
         self._tasks.shutdown()
+        self.player.pause()
         super().closeEvent(event)

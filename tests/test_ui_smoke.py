@@ -48,6 +48,26 @@ def test_open_transcribes_and_lists_lines(app, tools: FFmpegTools, beeps: Path,
     window.close()
 
 
+def test_click_on_a_line_plays_from_there(app, tools: FFmpegTools, beeps: Path,
+                                          monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("meetia.ui.main_window.transcribe_file",
+                        lambda *a, **k: transcribe.Transcript("es", "small", (
+                            Word("Hola.", 0, 400_000), Word("Adiós", 2_000_000, 2_500_000))))
+    window = MainWindow(tools)
+    window.player.audio.setMuted(True)
+    assert not window.player.play_button.isEnabled()
+    window.open_path(beeps)
+    wait_until(app, lambda: window.transcript is not None)
+    assert window.player.play_button.isEnabled()
+    window.lines.itemClicked.emit(window.lines.item(1))
+    # Empieza un segundo antes de la frase (2 s) para oír su principio.
+    wait_until(app, lambda: window.player.playing and window.player.player.position() >= 1000)
+    assert window.player.play_button.text() == "Pausa"
+    window.player.toggle()
+    wait_until(app, lambda: not window.player.playing)
+    window.close()
+
+
 def test_extract_points_lists_them_by_category(app, tools: FFmpegTools, beeps: Path,
                                                monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("meetia.ui.main_window.transcribe_file",
