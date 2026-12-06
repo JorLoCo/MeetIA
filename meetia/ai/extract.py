@@ -1,10 +1,10 @@
 """Puntos importantes de una reunión, extraídos con un modelo local (LM Studio).
 
 La transcripción se parte en trozos de frases, cada una con su minuto, que caben
-junto al prompt y la respuesta en los 4096 tokens con que LM Studio carga los
-modelos. Cada trozo se pide por separado con un esquema JSON de los apartados y
-después se unen los resultados sin repetidos: los trozos se solapan un par de
-frases y una misma idea suele salir con otras palabras.
+junto al prompt y la respuesta en el contexto con que está cargado el modelo (MeetIA
+lo carga con 16384 tokens si no lo estaba). Cada trozo se pide por separado con un
+esquema JSON de los apartados y después se unen los resultados sin repetidos: los
+trozos se solapan un par de frases y una misma idea suele salir con otras palabras.
 
 El modelo copia el minuto de la frase donde se dijo cada punto; ese minuto se
 ajusta a la frase más cercana del trozo, así que nunca cae fuera de él.
@@ -19,7 +19,7 @@ import unicodedata
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 
-from meetia.ai.lmstudio import LLMCancelled, LLMConfig, LLMTruncated, chat_json
+from meetia.ai.lmstudio import LLMCancelled, LLMConfig, LLMTruncated, chat_json, prepare_model
 from meetia.core.transcript import US_PER_SECOND, Line, format_time
 
 
@@ -55,15 +55,15 @@ class Point:
     start_us: int
 
 
-# LM Studio carga los modelos con 4096 tokens de contexto si no se cambia.
-CONTEXT_TOKENS = 4096
-OUTPUT_TOKENS = 1024
-# Caracteres por token, a la baja, para español con el tokenizador de Qwen.
+# Tokens de la respuesta, unos 40 por punto: un trozo más grande trae más puntos.
+MIN_OUTPUT_TOKENS = 1024
+# Caracteres por token, a la baja, para español con el tokenizador de Qwen (medido: 3,1).
 CHARS_PER_TOKEN = 3
 # Plantilla de chat y marcas de cada mensaje.
 TEMPLATE_TOKENS = 64
-# Por debajo del máximo (unos 7000): deja margen y no pide demasiados puntos de una vez.
-CHUNK_CHARS = 6000
+# Parte del espacio libre que se llena de transcripción: margen para el cálculo de tokens.
+CHUNK_FILL = 0.85
+MIN_CHUNK_CHARS = 1000
 OVERLAP_LINES = 2
 # Parte de las raíces del punto más corto que debe estar en el otro para que sean el mismo.
 SAME_POINT_RATIO = 0.8
@@ -105,6 +105,17 @@ SCHEMA = {
 }
 
 
+def output_tokens(context_tokens: int) -> int:
+    return max(MIN_OUTPUT_TOKENS, context_tokens // 8)
+
+
+def chunk_chars(context_tokens: int) -> int:
+    """Caracteres de transcripción por trozo que caben con el prompt y la respuesta."""
+    prompt = (len(SYSTEM_PROMPT) + len(USER_PREFIX)) / CHARS_PER_TOKEN
+    free = context_tokens - output_tokens(context_tokens) - TEMPLATE_TOKENS - prompt
+    return max(MIN_CHUNK_CHARS, int(free * CHARS_PER_TOKEN * CHUNK_FILL))
+
+
 def _format_line(line: Line) -> str:
     return f"[{format_time(line.start_us)}] {line.text}"
 
@@ -113,7 +124,7 @@ def format_chunk(lines: Sequence[Line]) -> str:
     return "\n".join(_format_line(line) for line in lines)
 
 
-def split_chunks(lines: Sequence[Line], max_chars: int = CHUNK_CHARS,
+def split_chunks(lines: Sequence[Line], max_chars: int,
                  overlap: int = OVERLAP_LINES) -> list[list[Line]]:
     """Trozos de frases seguidas de hasta ``max_chars``; cada uno repite las
     ``overlap`` últimas del anterior para no partir una idea por la mitad."""
@@ -243,8 +254,10 @@ def extract_points(
     """Puntos de toda la reunión (bloqueante; llamar desde un hilo)."""
     if not lines:
         return []
-    config = dataclasses.replace(config, max_tokens=OUTPUT_TOKENS)
-    chunks = split_chunks(lines)
+    on_status("Preparando el modelo en LM Studio…")
+    context = prepare_model(config)
+    config = dataclasses.replace(config, max_tokens=output_tokens(context))
+    chunks = split_chunks(lines, chunk_chars(context))
     found: list[Point] = []
     on_progress(0.0)
     for index, chunk in enumerate(chunks):

@@ -8,18 +8,17 @@ from meetia.ai import extract
 from meetia.ai.extract import (
     CATEGORIES,
     CHARS_PER_TOKEN,
-    CHUNK_CHARS,
-    CONTEXT_TOKENS,
-    OUTPUT_TOKENS,
     SCHEMA,
     SYSTEM_PROMPT,
     TEMPLATE_TOKENS,
     USER_PREFIX,
     Point,
+    chunk_chars,
     extract_points,
     format_chunk,
     locate,
     merge_points,
+    output_tokens,
     parse_answer,
     parse_time,
     split_chunks,
@@ -37,9 +36,23 @@ def line(second: int, text: str = "texto de relleno") -> Line:
     return Line(second * S, second * S + S // 2, text)
 
 
-def test_prompt_and_chunk_fit_the_context() -> None:
-    prompt_chars = len(SYSTEM_PROMPT) + len(USER_PREFIX) + CHUNK_CHARS
-    assert prompt_chars / CHARS_PER_TOKEN + OUTPUT_TOKENS + TEMPLATE_TOKENS <= CONTEXT_TOKENS
+@pytest.fixture(autouse=True)
+def loaded_model(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    """El modelo ya está cargado en LM Studio con el contexto de ``loaded_model[0]``."""
+    context = [4096]
+    monkeypatch.setattr(extract, "prepare_model", lambda config: context[0])
+    return context
+
+
+@pytest.mark.parametrize("context", [4096, 8192, 16384, 32768])
+def test_prompt_and_chunk_fit_the_context(context: int) -> None:
+    prompt_chars = len(SYSTEM_PROMPT) + len(USER_PREFIX) + chunk_chars(context)
+    assert prompt_chars / CHARS_PER_TOKEN + output_tokens(context) + TEMPLATE_TOKENS <= context
+
+
+def test_bigger_context_means_bigger_chunks_and_answers() -> None:
+    assert 5000 < chunk_chars(4096) < chunk_chars(16384) / 5
+    assert output_tokens(4096) == 1024 and output_tokens(16384) == 2048
 
 
 def test_schema_asks_for_every_category() -> None:
@@ -60,7 +73,7 @@ def test_chunks_fit_overlap_and_cover_everything() -> None:
 
 
 def test_short_transcript_is_one_chunk_and_long_line_is_not_lost() -> None:
-    assert split_chunks([line(0), line(1)]) == [[line(0), line(1)]]
+    assert split_chunks([line(0), line(1)], max_chars=6000) == [[line(0), line(1)]]
     huge = line(5, "y" * 500)
     assert split_chunks([huge, line(6)], max_chars=100) == [[huge], [line(6)]]
 
@@ -129,7 +142,7 @@ def test_extract_points_joins_chunks(monkeypatch: pytest.MonkeyPatch) -> None:
     calls: list[str] = []
 
     def fake(config, messages, schema, cancel):
-        assert config.max_tokens == OUTPUT_TOKENS and schema is SCHEMA
+        assert config.max_tokens == output_tokens(4096) and schema is SCHEMA
         text = messages[1]["content"]
         calls.append(text)
         first = text.splitlines()[1]  # [m:ss] de la primera frase del trozo
@@ -144,7 +157,7 @@ def test_extract_points_joins_chunks(monkeypatch: pytest.MonkeyPatch) -> None:
     statuses: list[str] = []
     points = extract_points(lines, CONFIG, threading.Event(), progress.append, statuses.append)
 
-    assert len(calls) > 1 and all(len(c) < CHUNK_CHARS + 100 for c in calls)
+    assert len(calls) > 1 and all(len(c) < chunk_chars(4096) + 100 for c in calls)
     assert progress[0] == 0.0 and progress[-1] == 1.0 and len(progress) == len(calls) + 1
     assert statuses[-1].endswith(f"(parte {len(calls)} de {len(calls)})…")
     tareas = [p for p in points if p.category == "tareas"]
@@ -152,6 +165,26 @@ def test_extract_points_joins_chunks(monkeypatch: pytest.MonkeyPatch) -> None:
     decisiones = [p for p in points if p.category == "decisiones"]
     assert len(decisiones) == len(calls)
     assert [p.category for p in points] == ["decisiones"] * len(calls) + ["tareas"]
+
+
+def test_chunks_follow_the_context_of_the_loaded_model(monkeypatch: pytest.MonkeyPatch,
+                                                       loaded_model: list[int]) -> None:
+    lines = [line(i * 10, f"frase {i} " + "z" * 40) for i in range(300)]
+
+    def count_calls(context: int) -> list[int]:
+        loaded_model[0] = context
+        budgets: list[int] = []
+
+        def fake(config, messages, schema, cancel):
+            budgets.append(config.max_tokens)
+            return {}
+
+        monkeypatch.setattr(extract, "chat_json", fake)
+        extract_points(lines, CONFIG, threading.Event())
+        return budgets
+
+    assert count_calls(16384) == [2048]
+    assert len(count_calls(4096)) == 3
 
 
 def test_truncated_answer_is_retried_in_halves(monkeypatch: pytest.MonkeyPatch) -> None:

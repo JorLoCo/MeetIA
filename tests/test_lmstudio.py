@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import socket
 import threading
@@ -12,12 +13,15 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import pytest
 
 from meetia.ai.lmstudio import (
+    DEFAULT_CONTEXT_TOKENS,
+    LMSTUDIO_CONTEXT_TOKENS,
     LLMCancelled,
     LLMConfig,
     LLMError,
     LLMTruncated,
     chat_json,
     list_models,
+    prepare_model,
 )
 
 SCHEMA = {"type": "object", "properties": {"ok": {"type": "boolean"}}, "required": ["ok"]}
@@ -39,10 +43,22 @@ def sse(handler: BaseHTTPRequestHandler, deltas: list[dict], delay: float = 0.0,
     handler.wfile.write(b"data: [DONE]\n\n")
 
 
+def reply(handler: BaseHTTPRequestHandler, data: object, status: int = 200) -> None:
+    payload = json.dumps(data).encode()
+    handler.send_response(status)
+    handler.send_header("Content-Type", "application/json")
+    handler.send_header("Content-Length", str(len(payload)))
+    handler.end_headers()
+    handler.wfile.write(payload)
+
+
 class FakeServer:
     def __init__(self) -> None:
         self.on_post: Handler = lambda h, body: sse(h, [{"content": '{"ok": true}'}])
         self.requests: list[dict] = []
+        # Lo que responde la API propia de LM Studio (None: un LM Studio sin ella).
+        self.models: list[dict] | None = [{"key": "m", "variants": ["m@q4_k_m"], "loaded_instances": []}]
+        self.loads: list[dict] = []
         server = self
 
         class _Handler(BaseHTTPRequestHandler):
@@ -50,16 +66,20 @@ class FakeServer:
                 pass
 
             def do_GET(self) -> None:
-                data = {"data": [{"id": "qwen2.5-7b-instruct"}, {"id": "text-embedding-nomic"}]}
-                payload = json.dumps(data).encode()
-                self.send_response(200)
-                self.send_header("Content-Type", "application/json")
-                self.send_header("Content-Length", str(len(payload)))
-                self.end_headers()
-                self.wfile.write(payload)
+                if self.path == "/api/v1/models":
+                    if server.models is None:
+                        reply(self, {"error": "Unexpected endpoint"}, 404)
+                    else:
+                        reply(self, {"models": server.models})
+                    return
+                reply(self, {"data": [{"id": "qwen2.5-7b-instruct"}, {"id": "text-embedding-nomic"}]})
 
             def do_POST(self) -> None:
                 body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                if self.path == "/api/v1/models/load":
+                    server.loads.append(body)
+                    reply(self, {"status": "loaded", "load_config": {"context_length": body["context_length"]}})
+                    return
                 server.requests.append(body)
                 try:
                     server.on_post(self, body)
@@ -140,3 +160,42 @@ def test_config_from_env(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("MEETIA_LLM_MODEL", "llama")
     assert LLMConfig.from_env() == LLMConfig(base_url="http://otra:9999/v1", model="llama")
     assert LLMConfig.from_env("elegido").model == "elegido"
+    assert LLMConfig.from_env().context_tokens == DEFAULT_CONTEXT_TOKENS == 16384
+    assert LLMConfig.from_env().api_url == "http://otra:9999/api/v1"
+
+
+@pytest.mark.parametrize(("value", "context"), [("8192", 8192), ("1000", 4096), ("mucho", 16384)])
+def test_context_from_env(monkeypatch: pytest.MonkeyPatch, value: str, context: int) -> None:
+    monkeypatch.setenv("MEETIA_LLM_CONTEXT", value)
+    assert LLMConfig.from_env().context_tokens == context
+
+
+def test_model_not_loaded_is_loaded_with_the_configured_context(server: FakeServer) -> None:
+    config = dataclasses.replace(server.config, context_tokens=8192)
+    assert prepare_model(config) == 8192
+    assert server.loads == [{"model": "m", "context_length": 8192, "echo_load_config": True}]
+
+
+def test_loaded_model_is_used_as_it_is(server: FakeServer) -> None:
+    server.models = [{"key": "otro", "loaded_instances": []},
+                     {"key": "m", "loaded_instances": [{"id": "m", "config": {"context_length": 4096}}]}]
+    assert prepare_model(server.config) == 4096
+    assert server.loads == []
+
+
+def test_model_can_be_named_by_its_variant(server: FakeServer) -> None:
+    config = dataclasses.replace(server.config, model="m@q4_k_m")
+    assert prepare_model(config) == 16384
+    assert server.loads[0]["model"] == "m@q4_k_m"
+
+
+def test_model_not_downloaded(server: FakeServer) -> None:
+    server.models = [{"key": "otro", "loaded_instances": []}]
+    with pytest.raises(LLMError, match="no está descargado"):
+        prepare_model(server.config)
+
+
+def test_older_lmstudio_loads_on_demand(server: FakeServer) -> None:
+    server.models = None
+    assert prepare_model(server.config) == LMSTUDIO_CONTEXT_TOKENS == 4096
+    assert server.loads == []

@@ -22,10 +22,21 @@ DEFAULT_BASE_URL = "http://localhost:1234/v1"
 # (responde en ~5 s) y acertó las instrucciones de prueba. Los Qwen3.5
 # razonan sin límite por esta API y no llegan a contestar.
 DEFAULT_MODEL = "qwen2.5-7b-instruct"
+# Contexto con que MeetIA carga el modelo si no estaba cargado: con 16384 el modelo por
+# defecto sigue cabiendo en esa GPU y lee una reunión de una hora en pocos trozos.
+DEFAULT_CONTEXT_TOKENS = 16384
+# Contexto con que LM Studio carga un modelo bajo demanda (o si no se puede saber el real).
+LMSTUDIO_CONTEXT_TOKENS = 4096
 
 
 class LLMError(Exception):
     """Fallo al obtener una respuesta utilizable del modelo."""
+
+
+class LLMHTTPError(LLMError):
+    def __init__(self, message: str, status: int) -> None:
+        super().__init__(message)
+        self.status = status
 
 
 class LLMCancelled(LLMError):
@@ -43,13 +54,25 @@ class LLMConfig:
     # Incluye la carga del modelo si LM Studio lo carga bajo demanda.
     timeout_s: float = 180.0
     max_tokens: int = 768
+    context_tokens: int = DEFAULT_CONTEXT_TOKENS
 
     @classmethod
     def from_env(cls, model: str | None = None) -> LLMConfig:
+        try:
+            context = int(os.environ.get("MEETIA_LLM_CONTEXT", DEFAULT_CONTEXT_TOKENS))
+        except ValueError:
+            context = DEFAULT_CONTEXT_TOKENS
         return cls(
             base_url=os.environ.get("MEETIA_LLM_URL", DEFAULT_BASE_URL).rstrip("/"),
             model=model or os.environ.get("MEETIA_LLM_MODEL", DEFAULT_MODEL),
+            context_tokens=max(context, LMSTUDIO_CONTEXT_TOKENS),
         )
+
+    @property
+    def api_url(self) -> str:
+        """La API propia de LM Studio (``/api/v1``), junto a la compatible con OpenAI (``/v1``)."""
+        root = self.base_url[:-3] if self.base_url.endswith("/v1") else self.base_url
+        return f"{root}/api/v1"
 
 
 def _open(request: urllib.request.Request, config: LLMConfig):
@@ -61,7 +84,7 @@ def _open(request: urllib.request.Request, config: LLMConfig):
             detail = json.loads(detail)["error"]["message"]
         except (ValueError, KeyError, TypeError):
             pass
-        raise LLMError(f"LM Studio respondió {exc.code}: {detail}") from exc
+        raise LLMHTTPError(f"LM Studio respondió {exc.code}: {detail}", exc.code) from exc
     except (urllib.error.URLError, socket.timeout, ConnectionError) as exc:
         raise LLMError(
             f"No se pudo conectar con LM Studio en {config.base_url} ({exc}). "
@@ -76,6 +99,47 @@ def list_models(config: LLMConfig) -> list[str]:
         data = json.load(response)
     ids = [item.get("id") for item in data.get("data", []) if isinstance(item, Mapping)]
     return [i for i in ids if isinstance(i, str) and "embed" not in i.lower()]
+
+
+def _context_of(instances: object) -> int | None:
+    contexts = [inst.get("config", {}).get("context_length")
+                for inst in instances if isinstance(inst, Mapping)] if isinstance(instances, list) else []
+    contexts = [c for c in contexts if isinstance(c, int) and c > 0]
+    return min(contexts) if contexts else None
+
+
+def prepare_model(config: LLMConfig) -> int:
+    """Contexto en tokens con que trabajará el modelo.
+
+    Si ya está cargado, se usa tal cual y se devuelve su contexto. Si no, se carga con
+    ``config.context_tokens``. Con un LM Studio sin esta API (anterior a la 0.4) se deja que
+    lo cargue bajo demanda, con su contexto por defecto."""
+    try:
+        with _open(urllib.request.Request(f"{config.api_url}/models"), config) as response:
+            data = json.load(response)
+    except LLMHTTPError as exc:
+        if exc.status == 404:
+            return LMSTUDIO_CONTEXT_TOKENS
+        raise
+    models = [m for m in data.get("models", []) if isinstance(m, Mapping)]
+    entry = next((m for m in models if m.get("key") == config.model
+                  or config.model in (m.get("variants") or [])
+                  or any(isinstance(i, Mapping) and i.get("id") == config.model
+                         for i in m.get("loaded_instances") or [])), None)
+    if entry is None:
+        raise LLMError(f"El modelo «{config.model}» no está descargado en LM Studio.")
+    loaded = _context_of(entry.get("loaded_instances"))
+    if loaded is not None:
+        return loaded
+    body = {"model": config.model, "context_length": config.context_tokens,
+            "echo_load_config": True}
+    request = urllib.request.Request(
+        f"{config.api_url}/models/load", data=json.dumps(body).encode("utf-8"),
+        headers={"Content-Type": "application/json"})
+    with _open(request, config) as response:
+        result = json.load(response)
+    context = (result.get("load_config") or {}).get("context_length")
+    return context if isinstance(context, int) and context > 0 else config.context_tokens
 
 
 def chat_json(
