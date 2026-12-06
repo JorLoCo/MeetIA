@@ -8,6 +8,7 @@ from meetia.ai import extract
 from meetia.ai.extract import (
     CATEGORIES,
     CHARS_PER_TOKEN,
+    MAX_CHUNK_CHARS,
     SCHEMA,
     SYSTEM_PROMPT,
     TEMPLATE_TOKENS,
@@ -51,13 +52,15 @@ def test_prompt_and_chunk_fit_the_context(context: int) -> None:
 
 
 def test_bigger_context_means_bigger_chunks_and_answers() -> None:
-    assert 5000 < chunk_chars(4096) < chunk_chars(16384) / 5
+    assert 5000 < chunk_chars(4096) < chunk_chars(16384) == chunk_chars(32768) == MAX_CHUNK_CHARS
     assert output_tokens(4096) == 1024 and output_tokens(16384) == 2048
 
 
-def test_schema_asks_for_every_category() -> None:
-    keys = [c.key for c in CATEGORIES]
-    assert SCHEMA["required"] == keys and list(SCHEMA["properties"]) == keys
+def test_schema_asks_for_one_category_per_point() -> None:
+    item = SCHEMA["properties"]["puntos"]["items"]
+    assert SCHEMA["required"] == ["puntos"]
+    assert item["required"] == ["minuto", "texto", "apartado"]
+    assert item["properties"]["apartado"]["enum"] == [c.key for c in CATEGORIES]
     assert all(f"- {c.key}: {c.meaning}. Ejemplo: «{c.example}»." in SYSTEM_PROMPT
                for c in CATEGORIES)
     assert "demostración" in SYSTEM_PROMPT
@@ -97,19 +100,26 @@ def test_locate_snaps_to_the_nearest_line_of_the_chunk() -> None:
 
 def test_parse_answer_ignores_malformed_items() -> None:
     lines = [line(10), line(20)]
-    answer = {"tareas": [{"minuto": "0:20", "texto": "  Enviar   el presupuesto "},
-                         {"minuto": "0:10"}, "basura"],
-              "ideas": "no es lista",
-              "otra": [{"minuto": "0:10", "texto": "categoría inventada"}]}
-    assert parse_answer(answer, lines) == [Point("tareas", "Enviar el presupuesto", 20 * S)]
+    answer = {"puntos": [
+        {"minuto": "0:20", "texto": "  Enviar   el presupuesto ", "apartado": "tareas"},
+        {"minuto": "0:10", "apartado": "ideas"}, "basura",
+        {"minuto": "0:10", "texto": "categoría inventada", "apartado": "otra"},
+        {"minuto": "0:10", "texto": "sin apartado"},
+        {"texto": "Revisar el logo", "apartado": "arreglos"},
+    ]}
+    assert parse_answer(answer, lines) == [Point("tareas", "Enviar el presupuesto", 20 * S),
+                                           Point("arreglos", "Revisar el logo", 10 * S)]
+    assert parse_answer({"puntos": "no es lista"}, lines) == []
+    assert parse_answer({"tareas": []}, lines) == []
 
 
-def test_merge_removes_repeats_within_a_category_only() -> None:
+def test_merge_leaves_each_point_in_one_category() -> None:
     points = [
         Point("tareas", "Enviar el presupuesto al cliente el viernes", 300 * S),
         Point("tareas", "Enviar el presupuesto", 100 * S),
         Point("tareas", "Enviar el presupuesto.", 110 * S),
         Point("fechas_plazos", "Enviar el presupuesto el viernes", 300 * S),
+        Point("decisiones", "Revisar el diseño de la portada", 210 * S),
         Point("tareas", "Revisar el diseño de la portada", 200 * S),
         Point("requerimientos", "La app debe funcionar sin conexión", 50 * S),
         Point("ideas", "ok", 60 * S),
@@ -118,7 +128,6 @@ def test_merge_removes_repeats_within_a_category_only() -> None:
         Point("requerimientos", "La app debe funcionar sin conexión", 50 * S),
         Point("tareas", "Enviar el presupuesto al cliente el viernes", 100 * S),
         Point("tareas", "Revisar el diseño de la portada", 200 * S),
-        Point("fechas_plazos", "Enviar el presupuesto el viernes", 300 * S),
     ]
 
 
@@ -149,10 +158,10 @@ def test_extract_points_joins_chunks(monkeypatch: pytest.MonkeyPatch) -> None:
         calls.append(text)
         first = text.splitlines()[1]  # [m:ss] de la primera frase del trozo
         minute = first[1:first.index("]")]
-        return {c.key: [] for c in CATEGORIES} | {
-            "tareas": [{"minuto": minute, "texto": "Preparar la demo para el cliente"}],
-            "decisiones": [{"minuto": minute, "texto": DISTINCT[len(calls)]}],
-        }
+        return {"puntos": [
+            {"minuto": minute, "texto": "Preparar la demo para el cliente", "apartado": "tareas"},
+            {"minuto": minute, "texto": DISTINCT[len(calls)], "apartado": "decisiones"},
+        ]}
 
     monkeypatch.setattr(extract, "chat_json", fake)
     progress: list[float] = []
@@ -171,7 +180,7 @@ def test_extract_points_joins_chunks(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_chunks_follow_the_context_of_the_loaded_model(monkeypatch: pytest.MonkeyPatch,
                                                        loaded_model: list[int]) -> None:
-    lines = [line(i * 10, f"frase {i} " + "z" * 40) for i in range(300)]
+    lines = [line(i * 10, f"frase {i} " + "z" * 40) for i in range(150)]
 
     def count_calls(context: int) -> list[int]:
         loaded_model[0] = context
@@ -198,7 +207,8 @@ def test_truncated_answer_is_retried_in_halves(monkeypatch: pytest.MonkeyPatch) 
         sizes.append(count)
         if count > 2:
             raise LLMTruncated("cortada")
-        return {"ideas": [{"minuto": f"0:0{count}", "texto": DISTINCT[len(sizes) % len(DISTINCT)]}]}
+        return {"puntos": [{"minuto": f"0:0{count}", "apartado": "ideas",
+                            "texto": DISTINCT[len(sizes) % len(DISTINCT)]}]}
 
     monkeypatch.setattr(extract, "chat_json", fake)
     points = extract_points(lines, CONFIG, threading.Event())

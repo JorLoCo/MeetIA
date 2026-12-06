@@ -78,6 +78,9 @@ TEMPLATE_TOKENS = 64
 # Parte del espacio libre que se llena de transcripción: margen para el cálculo de tokens.
 CHUNK_FILL = 0.85
 MIN_CHUNK_CHARS = 1000
+# Aunque quepa más, un modelo de 7B con trozos mucho más largos devuelve pocos puntos por
+# trozo y se salta temas (medido con una reunión de una hora: 16 puntos con 35000).
+MAX_CHUNK_CHARS = 12000
 OVERLAP_LINES = 2
 # Parte de las raíces del punto más corto que debe estar en el otro para que sean el mismo.
 SAME_POINT_RATIO = 0.8
@@ -98,27 +101,32 @@ SYSTEM_PROMPT = (
     "(«aquí le damos clic», «en esta pantalla aparecen las cajas») no es un punto. Solo lo es "
     "si alguien pide un cambio, pregunta algo, advierte de algo, acuerda algo o se "
     "compromete a algo.\n"
+    "- Lo que el sistema ya hace y solo se muestra no es un requerimiento. Lo que se pide que "
+    "el sistema haga es requerimiento (o arreglo, si corrige algo que ya existe), nunca "
+    "tarea: una tarea es algo que una persona hará.\n"
     "- Lo que no se sabe o no se decidió va en dudas, no en tareas ni en decisiones.\n"
     "- \"minuto\": el tiempo entre corchetes de la línea donde se dijo, copiado tal cual "
     "(por ejemplo \"12:34\").\n"
     "- Solo lo que se dice en el texto; no inventes nada. Saludos, charla y relleno no son "
     "puntos.\n"
-    "- No hace falta llenar todos los apartados: si un apartado no tiene nada, déjalo vacío. "
-    "No repitas un punto en el mismo apartado."
+    "- \"apartado\": uno solo, el que mejor describe el punto según las definiciones. Cada "
+    "idea va una sola vez: no la repitas en otro apartado ni con otras palabras.\n"
+    "- No hace falta que haya puntos de todos los apartados."
 )
 USER_PREFIX = "Transcripción:\n"
 
 _ITEM = {
     "type": "object",
-    # El minuto primero: el modelo elige la frase y luego la resume.
-    "properties": {"minuto": {"type": "string"}, "texto": {"type": "string"}},
-    "required": ["minuto", "texto"],
+    # El minuto primero: el modelo elige la frase, la resume y después decide su apartado.
+    "properties": {"minuto": {"type": "string"}, "texto": {"type": "string"},
+                   "apartado": {"type": "string", "enum": [c.key for c in CATEGORIES]}},
+    "required": ["minuto", "texto", "apartado"],
     "additionalProperties": False,
 }
 SCHEMA = {
     "type": "object",
-    "properties": {c.key: {"type": "array", "items": _ITEM} for c in CATEGORIES},
-    "required": [c.key for c in CATEGORIES],
+    "properties": {"puntos": {"type": "array", "items": _ITEM}},
+    "required": ["puntos"],
     "additionalProperties": False,
 }
 
@@ -131,7 +139,7 @@ def chunk_chars(context_tokens: int) -> int:
     """Caracteres de transcripción por trozo que caben con el prompt y la respuesta."""
     prompt = (len(SYSTEM_PROMPT) + len(USER_PREFIX)) / CHARS_PER_TOKEN
     free = context_tokens - output_tokens(context_tokens) - TEMPLATE_TOKENS - prompt
-    return max(MIN_CHUNK_CHARS, int(free * CHARS_PER_TOKEN * CHUNK_FILL))
+    return min(MAX_CHUNK_CHARS, max(MIN_CHUNK_CHARS, int(free * CHARS_PER_TOKEN * CHUNK_FILL)))
 
 
 def _format_line(line: Line) -> str:
@@ -188,16 +196,14 @@ def locate(minute: str, lines: Sequence[Line]) -> int:
 
 def parse_answer(answer: dict, lines: Sequence[Line]) -> list[Point]:
     points: list[Point] = []
-    for category in CATEGORIES:
-        items = answer.get(category.key)
-        if not isinstance(items, list):
+    items = answer.get("puntos")
+    for item in items if isinstance(items, list) else []:
+        if (not isinstance(item, dict) or not isinstance(item.get("texto"), str)
+                or item.get("apartado") not in _ORDER):
             continue
-        for item in items:
-            if not isinstance(item, dict) or not isinstance(item.get("texto"), str):
-                continue
-            minute = item.get("minuto")
-            start = locate(minute if isinstance(minute, str) else "", lines)
-            points.append(Point(category.key, " ".join(item["texto"].split()), start))
+        minute = item.get("minuto")
+        start = locate(minute if isinstance(minute, str) else "", lines)
+        points.append(Point(item["apartado"], " ".join(item["texto"].split()), start))
     return points
 
 
@@ -226,8 +232,9 @@ def _same(a: str, b: str) -> bool:
 
 
 def merge_points(points: Iterable[Point]) -> list[Point]:
-    """Quita los repetidos de cada apartado: se queda con el minuto más temprano
-    y con el texto más completo. Devuelve por apartado y, dentro, por minuto."""
+    """Quita los repetidos, también entre apartados: cada punto queda en un solo apartado,
+    el de la primera vez que salió, con el minuto más temprano y el texto más completo.
+    Devuelve por apartado y, dentro, por minuto."""
     kept: list[Point] = []
     norms: list[str] = []
     for point in sorted(points, key=lambda p: p.start_us):
@@ -235,7 +242,7 @@ def merge_points(points: Iterable[Point]) -> list[Point]:
         if len(norm) < 3 or point.category not in _ORDER:
             continue
         for index, previous in enumerate(kept):
-            if previous.category == point.category and _same(norms[index], norm):
+            if _same(norms[index], norm):
                 if len(norm) > len(norms[index]):
                     kept[index] = dataclasses.replace(previous, text=point.text)
                     norms[index] = norm
