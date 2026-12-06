@@ -59,7 +59,7 @@ def test_prompt_and_chunk_fit_the_context(context: int) -> None:
 
 
 def test_bigger_context_means_bigger_chunks_and_answers() -> None:
-    assert 5000 < chunk_chars(4096) < chunk_chars(16384) == chunk_chars(32768) == MAX_CHUNK_CHARS
+    assert 4500 < chunk_chars(4096) < chunk_chars(16384) == chunk_chars(32768) == MAX_CHUNK_CHARS
     assert output_tokens(4096) == 1024 and output_tokens(16384) == 2048
 
 
@@ -131,11 +131,32 @@ def test_merge_leaves_each_point_in_one_category() -> None:
         Point("requerimientos", "La app debe funcionar sin conexión", 50 * S),
         Point("ideas", "ok", 60 * S),
     ]
+    # Repetido en fechas o decisiones, el punto se queda allí con su primer minuto.
     assert merge_points(points) == [
         Point("requerimientos", "La app debe funcionar sin conexión", 50 * S),
-        Point("tareas", "Enviar el presupuesto al cliente el viernes", 100 * S),
-        Point("tareas", "Revisar el diseño de la portada", 200 * S),
+        Point("decisiones", "Revisar el diseño de la portada", 200 * S),
+        Point("fechas_plazos", "Enviar el presupuesto al cliente el viernes", 100 * S),
     ]
+
+
+def test_merge_keeps_warnings_decisions_and_dates() -> None:
+    points = [
+        Point("requerimientos", "Guardar copia de los pedidos cada noche", 10 * S),
+        Point("advertencias", "Si no se guarda copia de los pedidos cada noche", 20 * S),
+        Point("advertencias", "El servidor actual no aguanta más usuarios", 30 * S),
+        Point("tareas", "El servidor actual no aguanta más usuarios", 40 * S),
+        Point("fechas_plazos", "Entregar el módulo de envíos el lunes", 50 * S),
+        Point("decisiones", "Entregar el módulo de envíos el lunes", 60 * S),
+    ]
+    assert [(p.category, p.start_us // S) for p in merge_points(points)] == [
+        ("advertencias", 10), ("advertencias", 30), ("fechas_plazos", 50)]
+
+
+def test_prompt_lets_agreements_dates_and_risks_out_of_requirements() -> None:
+    assert "es decisión aunque sea sobre el sistema" in SYSTEM_PROMPT
+    assert "va en fechas_plazos aunque también sea una tarea" in SYSTEM_PROMPT
+    assert "es advertencia" in SYSTEM_PROMPT
+    assert "sin fecha o plazo concreto" not in SYSTEM_PROMPT
 
 
 def test_merge_matches_without_accents_or_case() -> None:

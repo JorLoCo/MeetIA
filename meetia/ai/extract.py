@@ -44,7 +44,8 @@ CATEGORIES = (
              "(funciones, datos, reglas del negocio)",
              "El sistema debe enviar un correo al confirmar cada pedido"),
     Category("advertencias", "Advertencias",
-             "un riesgo, un problema posible o una restricción que hay que tener en cuenta",
+             "un riesgo, un problema posible o una restricción que alguien señaló («cuidado "
+             "con…», «el problema es que…», «si no…»), también sobre el sistema",
              "Si se borra un cliente se pierden sus facturas"),
     Category("ideas", "Ideas",
              "una propuesta o sugerencia que se mencionó pero no se acordó",
@@ -52,15 +53,17 @@ CATEGORIES = (
     Category("arreglos", "Arreglos",
              "corregir o cambiar algo que ya existe y falla, está mal o no gusta",
              "Corregir el total del carrito, que no suma el envío"),
-    Category("decisiones", "Decisiones", "algo que en la reunión quedó acordado",
+    Category("decisiones", "Decisiones",
+             "algo que en la reunión quedó acordado o confirmado («así lo dejamos», «de "
+             "acuerdo, que sea…»), también sobre cómo será el sistema",
              "Los precios se mostrarán con IVA incluido"),
     Category("tareas", "Tareas",
              "una acción concreta que alguien se comprometió a hacer fuera de la reunión "
              "(enviar, revisar, preparar, probar…); no es lo que debe hacer el sistema",
              "Enviar el catálogo actualizado en PDF"),
     Category("fechas_plazos", "Fechas y plazos",
-             "un día, fecha, hora o plazo concreto que se mencionó (entregas, próxima "
-             "reunión); sin fecha o plazo concreto no va aquí",
+             "cualquier día, fecha, hora o plazo que se mencionó, aunque sea aproximado («el "
+             "viernes», «en dos semanas», «antes de fin de mes»): entregas, próxima reunión…",
              "Entregar la primera versión el viernes 20"),
     Category("dudas", "Dudas sin resolver",
              "una pregunta que quedó sin respuesta o un tema que quedó sin decidir",
@@ -109,6 +112,9 @@ OVERLAP_LINES = 2
 # Parte de las raíces del punto más corto que debe estar en el otro para que sean el mismo.
 SAME_POINT_RATIO = 0.8
 STEM_CHARS = 5
+# Si un punto sale repetido en varios apartados, se queda en el primero de estos que tenga:
+# el modelo tiende a meterlo todo en requerimientos o tareas y se perdían.
+PREFERRED = ("fechas_plazos", "decisiones", "advertencias")
 
 SYSTEM_PROMPT = (
     "Lees la transcripción de un trozo de una reunión de trabajo y extraes sus puntos "
@@ -128,6 +134,10 @@ SYSTEM_PROMPT = (
     "- Lo que el sistema ya hace y solo se muestra no es un requerimiento. Lo que se pide que "
     "el sistema haga es requerimiento (o arreglo, si corrige algo que ya existe), nunca "
     "tarea: una tarea es algo que una persona hará.\n"
+    "- Antes de elegir requerimientos, tareas o ideas, revisa: si se dice que quedó "
+    "acordado, es decisión aunque sea sobre el sistema; si menciona un día, una fecha o un "
+    "plazo, va en fechas_plazos aunque también sea una tarea; si avisa de un riesgo o un "
+    "problema posible, es advertencia.\n"
     "- Lo que no se sabe o no se decidió va en dudas, no en tareas ni en decisiones.\n"
     "- \"minuto\": el tiempo entre corchetes de la línea donde se dijo, copiado tal cual "
     "(por ejemplo \"12:34\").\n"
@@ -255,10 +265,15 @@ def _same(a: str, b: str) -> bool:
     return len(small) >= 2 and len(small & large) / len(small) >= SAME_POINT_RATIO
 
 
+def _rank(category: str) -> int:
+    return PREFERRED.index(category) if category in PREFERRED else len(PREFERRED)
+
+
 def merge_points(points: Iterable[Point]) -> list[Point]:
     """Quita los repetidos, también entre apartados: cada punto queda en un solo apartado,
-    el de la primera vez que salió, con el minuto más temprano y el texto más completo.
-    Devuelve por apartado y, dentro, por minuto."""
+    con el minuto más temprano y el texto más completo. El apartado es el de la primera vez
+    que salió, salvo que otra vez saliera en uno de PREFERRED. Devuelve por apartado y,
+    dentro, por minuto."""
     kept: list[Point] = []
     norms: list[str] = []
     for point in sorted(points, key=lambda p: p.start_us):
@@ -268,8 +283,10 @@ def merge_points(points: Iterable[Point]) -> list[Point]:
         for index, previous in enumerate(kept):
             if _same(norms[index], norm):
                 if len(norm) > len(norms[index]):
-                    kept[index] = dataclasses.replace(previous, text=point.text)
+                    kept[index] = dataclasses.replace(kept[index], text=point.text)
                     norms[index] = norm
+                if _rank(point.category) < _rank(previous.category):
+                    kept[index] = dataclasses.replace(kept[index], category=point.category)
                 break
         else:
             kept.append(point)
