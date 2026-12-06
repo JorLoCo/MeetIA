@@ -160,7 +160,8 @@ def _run_whisper(audio, model_name: str, device: str, language: str, duration_s:
                 text = w.word.strip()
                 if text:
                     start = round(w.start * US_PER_SECOND)
-                    words.append(Word(text, start, max(round(w.end * US_PER_SECOND), start + 1)))
+                    words.append(Word(text, start, max(round(w.end * US_PER_SECOND), start + 1),
+                                      round(float(w.probability), 3)))
             if duration_s > 0:
                 on_progress(min(segment.end / duration_s, 1.0))
         return info.language, words

@@ -44,7 +44,7 @@ def fake_whisper(monkeypatch: pytest.MonkeyPatch):
         if device == "cuda" and state["cuda_fails"]:
             raise RuntimeError("Library cublas64_12.dll is not found")
         on_progress(1.0)
-        return "es", [Word("hola", 1_000_000, 1_400_000)]
+        return "es", [Word("hola", 1_000_000, 1_400_000, 0.875)]
 
     monkeypatch.setattr(transcribe, "_run_whisper", run)
     return calls, state
@@ -55,7 +55,7 @@ def test_transcript_is_stored_in_the_destination_folder(tools: FFmpegTools, beep
     calls, _ = fake_whisper
     place = MeetingPlace.for_recording(tmp_path / "resultados", beeps)
     first = transcribe_file(tools.ffmpeg, beeps, WhisperConfig(), threading.Event(), place=place)
-    assert first.words == (Word("hola", 1_000_000, 1_400_000),) and first.model == "large-v3-turbo"
+    assert first.words == (Word("hola", 1_000_000, 1_400_000, 0.875),) and first.model == "large-v3-turbo"
     stored = tmp_path / "resultados" / "reunión del lunes.meetia"
     assert json.loads(stored.read_text(encoding="utf-8"))["sources"] == [str(beeps.resolve())]
     # La segunda vez se lee de disco, sin Whisper.

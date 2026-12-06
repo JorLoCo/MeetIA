@@ -22,6 +22,21 @@ class Word:
     text: str
     start_us: int
     end_us: int
+    # Confianza de Whisper en la palabra (0 a 1). None si no se sabe: transcripciones de
+    # antes de guardarla o palabras corregidas a mano.
+    prob: float | None = None
+
+    def to_dict(self) -> dict:
+        data: dict = {"t": self.text, "s": self.start_us, "e": self.end_us}
+        if self.prob is not None:
+            data["p"] = self.prob
+        return data
+
+    @classmethod
+    def from_dict(cls, data: dict) -> Word:
+        prob = data.get("p")
+        return cls(str(data["t"]), int(data["s"]), int(data["e"]),
+                   float(prob) if isinstance(prob, (int, float)) and not isinstance(prob, bool) else None)
 
 
 @dataclass(frozen=True, slots=True)
@@ -51,12 +66,12 @@ class Transcript:
 
     def to_dict(self) -> dict:
         return {"language": self.language, "model": self.model,
-                "words": [{"t": w.text, "s": w.start_us, "e": w.end_us} for w in self.words],
+                "words": [w.to_dict() for w in self.words],
                 "parts_us": list(self.part_durations_us)}
 
     @classmethod
     def from_dict(cls, data: dict) -> Transcript:
-        words = tuple(Word(str(w["t"]), int(w["s"]), int(w["e"])) for w in data["words"])
+        words = tuple(Word.from_dict(w) for w in data["words"])
         parts = tuple(int(d) for d in data.get("parts_us", ()))
         return cls(str(data["language"]), str(data["model"]), words, parts)
 

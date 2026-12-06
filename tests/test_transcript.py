@@ -47,6 +47,26 @@ def test_round_trip() -> None:
     assert Transcript.from_dict(t.to_dict()) == t
 
 
+def test_word_confidence_round_trip_and_old_transcripts() -> None:
+    t = Transcript("es", "small", (Word("hola", 0, 1, 0.97), Word("Zorzal", 2, 3, 0.214),
+                                   Word("ya", 4, 5)))
+    data = t.to_dict()
+    assert data["words"][1] == {"t": "Zorzal", "s": 2, "e": 3, "p": 0.214}
+    assert "p" not in data["words"][2]
+    assert Transcript.from_dict(data) == t
+    # Guardada antes de que existiera la confianza: se lee sin ella.
+    old = {"language": "es", "model": "small", "words": [{"t": "hola", "s": 0, "e": 1}]}
+    assert Transcript.from_dict(old).words == (Word("hola", 0, 1),)
+    assert Word.from_dict({"t": "x", "s": 0, "e": 1, "p": True}).prob is None
+
+
+def test_corrected_words_lose_their_confidence() -> None:
+    t = Transcript("es", "small", (Word("Hay", 0, 100, 0.9), Word("Sorsal", 200, 400, 0.2),
+                                   Word("hoy.", 500, 600, 0.8)))
+    fixed = replace_line(t, 0, "Hay Zorzal hoy.")
+    assert [x.prob for x in fixed.words] == [0.9, None, 0.8]
+
+
 def test_parts_round_trip_and_starts() -> None:
     t = Transcript("es", "small", (Word("hola", 0, 1),), (90_000_000, 60_000_000, 30_000_000))
     assert Transcript.from_dict(t.to_dict()) == t
