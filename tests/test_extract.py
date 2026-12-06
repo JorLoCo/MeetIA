@@ -9,6 +9,8 @@ from meetia.ai import extract
 from meetia.ai.extract import (
     CATEGORIES,
     CHARS_PER_TOKEN,
+    MAIN_MAX,
+    MAIN_MAX_BLOCKS,
     MAIN_MIN,
     MAIN_OUTPUT_TOKENS,
     MAIN_SCHEMA,
@@ -23,6 +25,7 @@ from meetia.ai.extract import (
     format_chunk,
     format_listing,
     locate,
+    main_blocks,
     mark_main,
     merge_points,
     output_tokens,
@@ -268,6 +271,47 @@ def test_main_points_are_chosen_by_number(monkeypatch: pytest.MonkeyPatch) -> No
     listing = asked[0][1]["content"]
     assert listing.splitlines()[1] == "1. [1:00] (Tareas) Migrar la base de datos"
     assert format_listing(MANY[:1]) in listing
+
+
+def test_main_points_come_from_every_part_of_the_meeting(monkeypatch: pytest.MonkeyPatch) -> None:
+    # 40 puntos en una hora, ordenados por apartado como los deja merge_points.
+    points = sorted([Point("tareas" if n % 2 else "requerimientos", f"Punto {n}", n * 90 * S)
+                     for n in range(40)], key=lambda p: p.category != "requerimientos")
+    count, blocks = main_blocks(points)
+    assert count == MAIN_MAX_BLOCKS == len(blocks)
+    starts = [[points[i].start_us for i in block] for block in blocks]
+    assert all(s == sorted(s) for s in starts)  # cada tramo, por minuto
+    assert all(a[-1] < b[0] for a, b in zip(starts, starts[1:]))
+    listings: list[str] = []
+
+    def fake(config, messages, schema, cancel):
+        listings.append(messages[1]["content"])
+        assert "entre 1 y 2" in messages[0]["content"] and "tramo" in messages[0]["content"]
+        return {"principales": [1, 2, 3]}  # el tercero sobra: el cupo es 2 por tramo
+
+    monkeypatch.setattr(extract, "chat_json", fake)
+    parts: list[float] = []
+    marked = mark_main(points, CONFIG, threading.Event(), parts.append)
+    assert parts == [0.2, 0.4, 0.6, 0.8, 1.0]
+    main = sorted(p.start_us for p in marked if p.main)
+    assert main == sorted(points[block[i]].start_us for block in blocks for i in (0, 1))
+    assert len(main) == MAIN_MAX
+    assert listings[0].splitlines()[1].startswith("1. [0:00] (Requerimientos)")
+    assert listings[0].splitlines()[2].startswith("2. [1:30] (Tareas)")
+
+
+def test_failed_part_keeps_the_main_points_of_the_others(monkeypatch: pytest.MonkeyPatch) -> None:
+    points = [Point("tareas", f"Tarea número {n} " + "v" * n, n * 60 * S) for n in range(16)]
+    answers = iter([LLMTruncated("cortada"), {"principales": [8]}])
+
+    def fake(config, messages, schema, cancel):
+        answer = next(answers)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(extract, "chat_json", fake)
+    assert [p.start_us // S for p in mark_main(points, CONFIG, threading.Event()) if p.main] == [900]
 
 
 def test_few_points_need_no_second_pass(monkeypatch: pytest.MonkeyPatch) -> None:

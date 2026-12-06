@@ -313,13 +313,22 @@ def _ask(config: LLMConfig, lines: Sequence[Line], cancel: threading.Event) -> l
 MAIN_MIN = 5
 MAIN_MAX = 10
 MAIN_OUTPUT_TOKENS = 256
-MAIN_PROMPT = (
-    "Recibes la lista numerada de los puntos que salieron de una reunión de trabajo, cada "
-    "uno con su minuto y su apartado. Elige los más importantes, entre "
-    f"{MAIN_MIN} y {MAIN_MAX}: {MAIN.meaning}. Prefiere decisiones tomadas, requerimientos "
-    "clave, compromisos con fecha y riesgos graves; deja fuera detalles y lo que se repite. "
-    "Devuelve solo sus números."
-)
+# «Lo principal» se elige por tramos de la reunión de igual duración, cada uno con su parte
+# de MAIN_MAX: de una sola lista, el modelo elegía casi todo del principio.
+MAIN_MAX_BLOCKS = 5
+MAIN_POINTS_PER_BLOCK = 8  # menos puntos por tramo, menos tramos
+
+
+def main_prompt(lowest: int, highest: int, single: bool) -> str:
+    where = ("de una reunión de trabajo" if single
+             else "de un tramo de una reunión de trabajo")
+    return (
+        f"Recibes la lista numerada de los puntos que salieron {where}, cada uno con su "
+        f"minuto y su apartado. Elige los más importantes, entre {lowest} y {highest}: "
+        f"{MAIN.meaning}. Prefiere decisiones tomadas, requerimientos clave, compromisos con "
+        "fecha y riesgos graves; deja fuera detalles y lo que se repite. El orden de la lista "
+        "es solo el del minuto y no indica importancia. Devuelve solo sus números."
+    )
 MAIN_SCHEMA = {
     "type": "object",
     "properties": {"principales": {"type": "array", "items": {"type": "integer"}}},
@@ -334,29 +343,59 @@ def format_listing(points: Sequence[Point]) -> str:
                      for n, p in enumerate(points, 1))
 
 
-def mark_main(points: Sequence[Point], config: LLMConfig, cancel: threading.Event) -> list[Point]:
-    """Segunda pasada: el modelo elige de la lista los puntos de «Lo principal».
+def main_blocks(points: Sequence[Point]) -> tuple[int, list[list[int]]]:
+    """Cuántos tramos de igual duración tiene la reunión y los índices de los puntos de
+    cada tramo, por minuto. Los tramos sin puntos no se devuelven."""
+    count = max(1, min(MAIN_MAX_BLOCKS, len(points) // MAIN_POINTS_PER_BLOCK))
+    first = min(p.start_us for p in points)
+    span = max(1, max(p.start_us for p in points) - first)
+    blocks: list[list[int]] = [[] for _ in range(count)]
+    for index in sorted(range(len(points)), key=lambda i: points[i].start_us):
+        blocks[min(count - 1, (points[index].start_us - first) * count // span)].append(index)
+    return count, [block for block in blocks if block]
 
-    Con pocos puntos no hace falta (sería repetirlos todos). Si esta pasada falla, los
-    puntos se devuelven sin marcar: ya se extrajeron y no se pierden."""
-    if len(points) <= MAIN_MIN:
-        return list(points)
-    messages = [{"role": "system", "content": MAIN_PROMPT},
-                {"role": "user", "content": "Puntos:\n" + format_listing(points)}]
+
+def _choose(block: Sequence[Point], lowest: int, highest: int, single: bool,
+            config: LLMConfig, cancel: threading.Event) -> list[int]:
+    """Índices (en ``block``) que el modelo elige como principales; ninguno si falla."""
+    messages = [{"role": "system", "content": main_prompt(lowest, highest, single)},
+                {"role": "user", "content": "Puntos:\n" + format_listing(block)}]
     try:
         answer = chat_json(dataclasses.replace(config, max_tokens=MAIN_OUTPUT_TOKENS),
                            messages, MAIN_SCHEMA, cancel)
     except LLMCancelled:
         raise
     except LLMError:
-        return list(points)
+        return []
     chosen: list[int] = []
     numbers = answer.get("principales")
     for number in numbers if isinstance(numbers, list) else []:
         if (isinstance(number, int) and not isinstance(number, bool)
-                and 1 <= number <= len(points) and number - 1 not in chosen):
+                and 1 <= number <= len(block) and number - 1 not in chosen):
             chosen.append(number - 1)
-    picked = set(chosen[:MAIN_MAX])
+    return chosen[:highest]
+
+
+def mark_main(points: Sequence[Point], config: LLMConfig, cancel: threading.Event,
+              on_block: Callable[[float], None] = lambda _f: None) -> list[Point]:
+    """Segunda pasada: el modelo elige los puntos de «Lo principal», tramo por tramo de la
+    reunión para que salgan de toda ella. ``on_block`` recibe la parte hecha (0 a 1).
+
+    Con pocos puntos no hace falta (sería repetirlos todos). Si un tramo falla, se queda
+    sin principales: los puntos ya se extrajeron y no se pierden."""
+    if len(points) <= MAIN_MIN:
+        return list(points)
+    count, blocks = main_blocks(points)
+    highest = MAIN_MAX // count
+    lowest = max(1, MAIN_MIN // count)
+    picked: set[int] = set()
+    for done, block in enumerate(blocks, 1):
+        if cancel.is_set():
+            raise LLMCancelled("Cancelado")
+        chosen = _choose([points[i] for i in block], min(lowest, len(block)),
+                         min(highest, len(block)), count == 1, config, cancel)
+        picked.update(block[i] for i in chosen)
+        on_block(done / len(blocks))
     return [dataclasses.replace(p, main=True) if i in picked else p for i, p in enumerate(points)]
 
 
@@ -386,6 +425,7 @@ def extract_points(
     if cancel.is_set():
         raise LLMCancelled("Cancelado")
     on_status("Eligiendo lo principal…")
-    points = mark_main(merge_points(found), config, cancel)
+    points = mark_main(merge_points(found), config, cancel,
+                       on_block=lambda part: on_progress((len(chunks) + part) / steps))
     on_progress(1.0)
     return points
