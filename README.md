@@ -12,15 +12,17 @@ App de escritorio para Windows que transcribe grabaciones de reuniones de forma 
 - Abajo hay una barra para escuchar la grabación (la barra espaciadora reproduce o pausa). Un
   clic en una frase de la transcripción la reproduce desde ese momento.
 - Idioma: español (por defecto), automático o inglés.
-- Guarda cada transcripción en `Documentos\MeetIA\transcripciones`, con el nombre de la
-  grabación delante. Al volver a abrir la misma grabación se carga al momento, sin
-  transcribirla otra vez. No se borran solas.
+- Guarda cada reunión (transcripción y puntos) en `Documentos\MeetIA\reuniones`, con el
+  nombre de la grabación delante. Al volver a abrir la misma grabación se carga al momento con
+  sus puntos, sin transcribirla ni extraerlos otra vez. No se borran solas.
 - Con «Extraer puntos», un modelo local de LM Studio (`qwen2.5-7b-instruct`) lee la
   transcripción y la ordena en requerimientos, advertencias, ideas, arreglos, decisiones,
   tareas, fechas y plazos, y dudas sin resolver, cada punto con el minuto en que se dijo. Las
   reuniones largas se leen por partes y se quitan los puntos repetidos. Se muestran en
   tarjetas de colores, una por apartado; un clic en un punto reproduce el momento en que se
   dijo.
+- «Exportar…» guarda los puntos de una reunión en Markdown (`.md`) o como página web con las
+  tarjetas de colores (`.html`), que se puede abrir en el navegador o imprimir a PDF.
 
 ## Requisitos
 
@@ -58,7 +60,10 @@ meetia/ai/lmstudio.py      cliente de LM Studio (de PromptCut)
 meetia/ai/extract.py       apartados, trozos y unión de los puntos
 meetia/core/transcript.py  palabras, frases y formato de tiempo
 meetia/media/tools.py      localización y ejecución de FFmpeg (de PromptCut)
-meetia/media/transcribe.py Whisper: audio con FFmpeg, GPU/CPU y transcripciones guardadas
+meetia/media/transcribe.py Whisper: audio con FFmpeg y GPU/CPU
+meetia/store.py            reuniones guardadas (transcripción y puntos)
+meetia/export.py           exportación a Markdown y HTML
+meetia/core/colors.py      colores de cada apartado
 meetia/ui/main_window.py   ventana principal
 meetia/ui/player.py        barra para escuchar la grabación
 meetia/ui/cards.py         tarjetas de colores de los puntos
