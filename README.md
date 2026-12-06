@@ -16,7 +16,12 @@ App de escritorio para Windows que transcribe grabaciones de reuniones de forma 
   audio ni video unido. Los resultados llevan el nombre de la primera parte.
 - La transcribe con Whisper (faster-whisper) en segundo plano, con barra de progreso y botón
   para cancelar. En una GPU NVIDIA usa `large-v3-turbo`; si la GPU falla, `small` en la CPU.
-- Muestra la transcripción en frases, cada una con el minuto en que se dijo.
+- Muestra la transcripción en frases, cada una con el minuto en que se dijo. Las palabras que
+  Whisper reconoció con poca confianza se subrayan en rojo; debajo de la transcripción se elige
+  desde qué confianza (50 % al principio; se recuerda). Las reuniones transcritas antes de que
+  MeetIA guardara la confianza se abren igual, sin subrayado.
+- Con clic derecho en una frase se corrige su texto; las palabras que no cambian conservan su
+  minuto y los puntos ya extraídos se mantienen.
 - Abajo hay una barra para escuchar la grabación (la barra espaciadora reproduce o pausa). Un
   clic en una frase de la transcripción la reproduce desde ese momento.
 - Idioma: español (por defecto), automático o inglés.
@@ -28,10 +33,15 @@ App de escritorio para Windows que transcribe grabaciones de reuniones de forma 
   reemplazarlos (van a la Papelera de reciclaje), guardarlos con otro nombre o cancelar.
 - Con «Extraer puntos», un modelo local de LM Studio (`qwen2.5-7b-instruct`) lee la
   transcripción y la ordena en requerimientos, advertencias, ideas, arreglos, decisiones,
-  tareas, fechas y plazos, y dudas sin resolver, cada punto con el minuto en que se dijo. Las
-  reuniones largas se leen por partes y se quitan los puntos repetidos. Se muestran en
-  tarjetas de colores, una por apartado; un clic en un punto reproduce el momento en que se
-  dijo.
+  tareas, fechas y plazos, y dudas sin resolver, cada punto en un solo apartado y con el minuto
+  en que se dijo. Si el modelo no estaba cargado, MeetIA lo carga con 16384 tokens de contexto.
+  Las reuniones largas se leen por partes y se quitan los puntos repetidos. Después se eligen
+  entre 5 y 10 puntos para «Lo principal», repartidos por tramos de toda la reunión.
+- Los puntos se muestran en tarjetas de colores, una por apartado, con «Lo principal» arriba.
+  Un clic en un punto reproduce el momento en que se dijo y marca esa frase en la
+  transcripción; al pasar el ratón se ve qué se decía en ese minuto. Con clic derecho se puede
+  corregir su texto, cambiarlo de apartado o borrarlo; el cambio se guarda en el `.meetia`, en
+  `- puntos.md` y en `- puntos.html`.
 - «Exportar…» guarda los puntos de una reunión en Markdown (`.md`) o como página web con las
   tarjetas de colores (`.html`), que se puede abrir en el navegador o imprimir a PDF.
 
@@ -45,7 +55,8 @@ App de escritorio para Windows que transcribe grabaciones de reuniones de forma 
   y el modelo `qwen2.5-7b-instruct` descargado.
 
 Variables opcionales: `MEETIA_WHISPER_DEVICE` (`auto`, `cuda`, `cpu`),
-`MEETIA_WHISPER_GPU_MODEL`, `MEETIA_WHISPER_CPU_MODEL`, `MEETIA_LLM_URL` y `MEETIA_LLM_MODEL`.
+`MEETIA_WHISPER_GPU_MODEL`, `MEETIA_WHISPER_CPU_MODEL`, `MEETIA_LLM_URL`, `MEETIA_LLM_MODEL` y
+`MEETIA_LLM_CONTEXT` (contexto con que se carga el modelo; 16384 si no se indica).
 
 ## Uso
 
@@ -67,19 +78,20 @@ cargan el modelo ni guardan preferencias en el registro de Windows.
 ```
 app.py                     punto de entrada
 meetia/ai/lmstudio.py      cliente de LM Studio (de PromptCut)
-meetia/ai/extract.py       apartados, trozos y unión de los puntos
-meetia/core/transcript.py  palabras, frases y formato de tiempo
+meetia/ai/extract.py       apartados, trozos, unión de los puntos y «Lo principal»
+meetia/core/transcript.py  palabras con su confianza, frases, corrección y formato de tiempo
 meetia/media/tools.py      localización y ejecución de FFmpeg (de PromptCut)
 meetia/media/transcribe.py Whisper: audio con FFmpeg y GPU/CPU
 meetia/media/parts.py      partes de una grabación: orden y cuáles van antes y después
 meetia/store.py            reunión guardada en su carpeta (.meetia, transcripción y puntos)
-meetia/settings.py         última carpeta de destino
+meetia/settings.py         última carpeta de destino y umbral de las palabras dudosas
 meetia/recycle.py          enviar archivos a la Papelera de reciclaje
 meetia/export.py           exportación a Markdown y HTML
 meetia/core/colors.py      colores de cada apartado
 meetia/ui/main_window.py   ventana principal
 meetia/ui/player.py        barra para escuchar la grabación
-meetia/ui/cards.py         tarjetas de colores de los puntos
+meetia/ui/cards.py         tarjetas de colores de los puntos y su menú de clic derecho
+meetia/ui/transcript_view.py frases con las palabras dudosas subrayadas
 meetia/ui/tasks.py         tareas en segundo plano (de PromptCut)
 tests/                     pytest
 ```
