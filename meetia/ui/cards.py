@@ -1,22 +1,30 @@
-"""Puntos de la reunión en tarjetas de colores, una por apartado; clic para escucharlos."""
+"""Puntos de la reunión en tarjetas de colores, una por apartado; clic para escucharlos y
+clic derecho para corregirlos, cambiarlos de apartado o borrarlos."""
 
 from __future__ import annotations
 
 from collections.abc import Sequence
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QMouseEvent
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QScrollArea, QVBoxLayout, QWidget
+from PySide6.QtGui import QContextMenuEvent, QMouseEvent
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QMenu, QScrollArea, QVBoxLayout, QWidget
 
-from meetia.ai.extract import MAIN, Category, Point, sections
+from meetia.ai.extract import CATEGORIES, MAIN, Category, Point, sections
 from meetia.core.colors import COLORS, TEXT_COLOR
 from meetia.core.transcript import format_time
 
+EDIT_TEXT = "Corregir el texto…"
+MOVE_TO = "Cambiar de apartado"
+DELETE = "Borrar el punto…"
+
 
 class PointRow(QFrame):
-    """Un punto: su minuto y su texto. Clic para escucharlo."""
+    """Un punto: su minuto y su texto. Clic para escucharlo, clic derecho para cambiarlo."""
 
     clicked = Signal(object)  # start_us; object porque un int de Qt no pasa de 35 min en µs
+    edit_requested = Signal(object)  # Point
+    move_requested = Signal(object, str)  # Point, Category.key
+    delete_requested = Signal(object)  # Point
 
     def __init__(self, point: Point, accent: str) -> None:
         super().__init__()
@@ -43,6 +51,25 @@ class PointRow(QFrame):
             self.clicked.emit(self.point.start_us)
         super().mouseReleaseEvent(event)
 
+    def menu(self) -> QMenu:
+        """Lo que se puede hacer con el punto: corregirlo, cambiarlo de apartado o borrarlo."""
+        menu = QMenu(self)
+        menu.addAction(EDIT_TEXT, lambda: self.edit_requested.emit(self.point))
+        move = QMenu(MOVE_TO, menu)  # con padre: addMenu(texto) lo deja en manos de Python
+        menu.addMenu(move)
+        for category in CATEGORIES:
+            action = move.addAction(category.label,
+                                    lambda key=category.key: self.move_requested.emit(self.point, key))
+            action.setEnabled(category.key != self.point.category)
+        menu.addSeparator()
+        menu.addAction(DELETE, lambda: self.delete_requested.emit(self.point))
+        return menu
+
+    def contextMenuEvent(self, event: QContextMenuEvent) -> None:  # noqa: N802
+        menu = self.menu()
+        menu.exec(event.globalPos())
+        menu.deleteLater()
+
 
 class CategoryCard(QFrame):
     def __init__(self, category: Category, points: Sequence[Point]) -> None:
@@ -68,6 +95,9 @@ class PointsView(QScrollArea):
     """Tarjetas repartidas en dos columnas de altura parecida."""
 
     play_requested = Signal(object)  # start_us
+    edit_requested = Signal(object)  # Point
+    move_requested = Signal(object, str)  # Point, Category.key
+    delete_requested = Signal(object)  # Point
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -96,6 +126,9 @@ class PointsView(QScrollArea):
             card = CategoryCard(category, items)
             for row in card.rows:
                 row.clicked.connect(self.play_requested.emit)
+                row.edit_requested.connect(self.edit_requested.emit)
+                row.move_requested.connect(self.move_requested.emit)
+                row.delete_requested.connect(self.delete_requested.emit)
             self.cards.append(card)
             if category is MAIN:  # a todo el ancho, encima de las columnas
                 outer.addWidget(card)

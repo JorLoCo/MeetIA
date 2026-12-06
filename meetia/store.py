@@ -207,16 +207,24 @@ def load_points(place: MeetingPlace, parts: Recording, model: str, language: str
 
 
 def save_points(place: MeetingPlace, parts: Recording, transcript: Transcript, language: str,
-                points: Sequence[Point], llm_model: str) -> bool:
-    """Añade los puntos a la reunión guardada (y la transcripción, si faltaba)."""
+                points: Sequence[Point], llm_model: str | None) -> bool:
+    """Añade los puntos a la reunión guardada (y la transcripción, si faltaba).
+
+    Sin ``llm_model``, los puntos son los de antes corregidos a mano: se conserva el modelo
+    con que se extrajeron y se anota cuándo se corrigieron."""
     data = _matching(place, parts, [transcript.model], language)
     if data is None:
         save_transcript(place, parts, transcript, language)
         data = _new_meeting(parts, transcript, language)
     data["points"] = [{"c": p.category, "t": p.text, "s": p.start_us} | ({"p": True} if p.main else {})
                       for p in points]
-    data["points_model"] = llm_model
-    data["points_saved"] = datetime.now().isoformat(timespec="seconds")
+    now = datetime.now().isoformat(timespec="seconds")
+    if llm_model is None:
+        data["points_edited"] = now
+    else:
+        data["points_model"] = llm_model
+        data["points_saved"] = now
+        data.pop("points_edited", None)
     saved = _write(place.meeting_file, data)
     info = meeting_info(as_parts(parts)[0], transcript)
     markdown, page = place.points_files

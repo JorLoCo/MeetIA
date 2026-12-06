@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QLabel
+from PySide6.QtWidgets import QApplication, QLabel, QMessageBox
 
 from meetia.ai.extract import Point
 from meetia.ai.lmstudio import LLMCancelled, LLMError
@@ -18,7 +18,7 @@ from meetia.media import transcribe
 from meetia.media.tools import FFmpegTools, ToolCancelled
 from meetia.recycle import RecycleError
 from meetia.store import MeetingPlace, save_transcript
-from meetia.ui.cards import PointsView
+from meetia.ui.cards import DELETE, EDIT_TEXT, MOVE_TO, PointsView
 from meetia.ui.main_window import CANCEL, OTHER_NAME, REPLACE, MainWindow
 from meetia.ui.player import PlayerBar
 
@@ -213,6 +213,69 @@ def test_clicking_a_point_says_where_it_is_in_the_transcript(app, tools: FFmpegT
     assert window.status.text() == ("Reproduciendo desde 1:03 · en la transcripción, 1:02: "
                                     "«Hay que revisar <los> textos.»")
     assert window.lines.currentRow() == 1  # la frase queda marcada en «Transcripción»
+    window.close()
+
+
+def test_points_can_be_corrected_moved_and_deleted(app, tools: FFmpegTools, beeps: Path,
+                                                  destination: Path,
+                                                  monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("meetia.ui.main_window.transcribe_file",
+                        lambda *a, **k: transcribe.Transcript("es", "small", (Word("Hola.", 0, 1),)))
+    monkeypatch.setattr("meetia.ui.main_window.extract_points", lambda *a, **k: [
+        Point("tareas", "Enviar el presupuesto", 0, main=True),
+        Point("tareas", "Revisar los textos", 60_000_000),
+        Point("ideas", "Pagos con tarjeta", 120_000_000)])
+    window = MainWindow(tools)
+    window.open_path(beeps)
+    wait_until(app, lambda: window.transcript is not None)
+    window.start_extraction()
+    wait_until(app, lambda: window.points_found is not None)
+
+    menus = []  # que no se libere el menú mientras se usa
+
+    def action(row, text: str):
+        menus.append(row.menu())
+        return next(a for a in menus[-1].actions() if a.text() == text)
+
+    # Corregir desde «Lo principal»: cambia también en su apartado.
+    main_row = window.points.rows[0]
+    assert "Clic derecho para corregirlo" in main_row.toolTip()
+    monkeypatch.setattr("meetia.ui.main_window.QInputDialog.getText",
+                        lambda parent, title, label, text: ("  Enviar el  presupuesto final ", True))
+    action(main_row, EDIT_TEXT).trigger()
+    assert window.status.text() == "Punto corregido"
+    assert [r.text_label.text() for r in window.points.rows] == [
+        "Enviar el presupuesto final", "Pagos con tarjeta",
+        "Enviar el presupuesto final", "Revisar los textos"]
+
+    # Cambiar de apartado: el actual no se puede elegir.
+    ideas_row = window.points.rows[1]
+    move = action(ideas_row, MOVE_TO).menu()
+    assert not next(a for a in move.actions() if a.text() == "Ideas").isEnabled()
+    next(a for a in move.actions() if a.text() == "Requerimientos").trigger()
+    assert window.status.text() == "Punto pasado a «Requerimientos»"
+    assert [c.title.text() for c in window.points.cards] == [
+        "Lo principal (1)", "Requerimientos (1)", "Tareas (2)"]
+
+    # Borrar pide confirmación.
+    answers = iter([QMessageBox.StandardButton.No, QMessageBox.StandardButton.Yes])
+    monkeypatch.setattr("meetia.ui.main_window.QMessageBox.question", lambda *a: next(answers))
+    action(window.points.rows[-1], DELETE).trigger()
+    assert len(window.points_found) == 3
+    action(window.points.rows[-1], DELETE).trigger()
+    assert window.status.text() == "Punto borrado"
+    assert [p.text for p in window.points_found] == ["Enviar el presupuesto final", "Pagos con tarjeta"]
+    markdown = (destination / "reunión del lunes - puntos.md").read_text(encoding="utf-8")
+    assert "Revisar los textos" not in markdown and "## Requerimientos\n\n- [2:00] Pagos con tarjeta" in markdown
+    assert "Enviar el presupuesto final" in (destination / "reunión del lunes - puntos.html").read_text(
+        encoding="utf-8")
+    window.close()
+
+    # Al volver a abrir la reunión, siguen corregidos.
+    window = MainWindow(tools)
+    window.open_path(beeps)
+    wait_until(app, lambda: window.points_found is not None)
+    assert [p.text for p in window.points_found] == ["Enviar el presupuesto final", "Pagos con tarjeta"]
     window.close()
 
 

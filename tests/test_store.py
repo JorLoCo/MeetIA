@@ -86,6 +86,21 @@ def test_points_are_saved_in_the_export_formats(recording: Path, folder: Path, p
     assert "No se encontraron puntos importantes" in markdown.read_text(encoding="utf-8")
 
 
+def test_edited_points_keep_the_model_that_found_them(recording: Path, place: MeetingPlace) -> None:
+    save_points(place, recording, TRANSCRIPT, "es", POINTS, "qwen")
+    edited = [Point("decisiones", "Enviar el presupuesto corregido", 0, main=True)]
+    save_points(place, recording, TRANSCRIPT, "es", edited, None)
+    data = json.loads(place.meeting_file.read_text(encoding="utf-8"))
+    assert data["points_model"] == "qwen" and "points_edited" in data
+    assert load_points(place, recording, "large-v3-turbo", "es") == edited
+    markdown, page = place.points_files
+    assert "## Decisiones\n\n- [0:00] Enviar el presupuesto corregido" in markdown.read_text(encoding="utf-8")
+    assert "Enviar el presupuesto corregido" in page.read_text(encoding="utf-8")
+    save_points(place, recording, TRANSCRIPT, "es", POINTS, "otro")  # extraer de nuevo
+    data = json.loads(place.meeting_file.read_text(encoding="utf-8"))
+    assert data["points_model"] == "otro" and "points_edited" not in data
+
+
 def test_no_points_found_is_remembered(recording: Path, folder: Path, place: MeetingPlace) -> None:
     save_transcript(place, recording, TRANSCRIPT, "es")
     save_points(place, recording, TRANSCRIPT, "es", [], "m")

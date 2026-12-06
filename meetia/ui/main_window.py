@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import dataclasses
 import html
 import threading
 from datetime import timedelta
 from pathlib import Path
 
-from PySide6.QtCore import QObject, Qt, Signal
+from PySide6.QtCore import QObject, Qt, QTimer, Signal
 from PySide6.QtGui import QDragEnterEvent, QDropEvent, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -28,7 +29,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from meetia.ai.extract import Point, extract_points
+from meetia.ai.extract import CATEGORIES, Point, extract_points
 from meetia.ai.lmstudio import LLMCancelled, LLMConfig, LLMError
 from meetia.core.transcript import Line, Transcript, format_time, group_lines, line_at
 from meetia.media.parts import end_time, meeting_parts, sort_parts, start_time
@@ -78,6 +79,7 @@ QProgressBar::chunk { background: #4361ee; border-radius: 4px; }
 
 
 REPLACE, OTHER_NAME, CANCEL = "reemplazar", "otro nombre", "cancelar"
+LABELS = {c.key: c.label for c in CATEGORIES}
 NO_POINTS_YET ="Pulsa «Extraer puntos» para buscar los puntos importantes de la reunión."
 
 
@@ -161,6 +163,9 @@ class MainWindow(QMainWindow):
         self.lines.itemClicked.connect(self._play_item)
         self.points = PointsView()
         self.points.play_requested.connect(self.play_point)
+        self.points.edit_requested.connect(self.edit_point)
+        self.points.move_requested.connect(self.move_point)
+        self.points.delete_requested.connect(self.delete_point)
         self.tabs = QTabWidget()
         self.tabs.addTab(self.lines, "Transcripción")
         self.tabs.addTab(self.points, "Puntos")
@@ -490,6 +495,53 @@ class MainWindow(QMainWindow):
             self.status.setText(f"No se encontraron puntos importantes{when}")
         self.tabs.setCurrentWidget(self.points)
 
+    # --- Corregir los puntos --------------------------------------------------------
+
+    def _index_of(self, point: Point) -> int | None:
+        """Dónde está ``point`` en los puntos (el mismo objeto: dos puntos pueden ser iguales)."""
+        return next((i for i, p in enumerate(self.points_found or []) if p is point), None)
+
+    def edit_point(self, point: Point) -> None:
+        index = self._index_of(point)
+        if index is None:
+            return
+        text, ok = QInputDialog.getText(self, "Corregir el punto", "Texto del punto:", text=point.text)
+        text = " ".join(text.split())
+        if ok and text and text != point.text:
+            self._change_point(index, dataclasses.replace(point, text=text), "Punto corregido")
+
+    def move_point(self, point: Point, category: str) -> None:
+        index = self._index_of(point)
+        if index is not None and category != point.category and category in LABELS:
+            self._change_point(index, dataclasses.replace(point, category=category),
+                               f"Punto pasado a «{LABELS[category]}»")
+
+    def delete_point(self, point: Point) -> None:
+        index = self._index_of(point)
+        if index is None:
+            return
+        answer = QMessageBox.question(self, "Borrar el punto", f"¿Borrar este punto?\n\n«{point.text}»")
+        if answer == QMessageBox.StandardButton.Yes:
+            self._change_point(index, None, "Punto borrado")
+
+    def _change_point(self, index: int, new: Point | None, message: str) -> None:
+        """Cambia (o, con None, borra) un punto, lo muestra y lo guarda en el .meetia y en los
+        puntos en Markdown y HTML, sin perder por dónde iba la lista."""
+        assert self.points_found is not None
+        points = list(self.points_found)
+        if new is None:
+            del points[index]
+        else:
+            points[index] = new
+        self.points_found = points
+        scroll = self.points.verticalScrollBar().value()
+        self.show_points(points)
+        QTimer.singleShot(0, lambda: self.points.verticalScrollBar().setValue(scroll))
+        self.status.setText(message)
+        if self._parts and self.place is not None and self.transcript is not None:
+            if not save_points(self.place, self._parts, self.transcript, self._language, points, None):
+                self.status.setText(f"{message} · no se pudo guardar")
+
     def play_point(self, start_us: int) -> None:
         """Clic en un punto: lo reproduce, dice qué se decía en la transcripción en ese minuto
         y deja marcada esa frase en la pestaña «Transcripción»."""
@@ -507,7 +559,8 @@ class MainWindow(QMainWindow):
 
     def _point_tooltip(self, start_us: int) -> str:
         """Lo que se dijo en la transcripción alrededor del minuto del punto."""
-        tip = f"<b>Clic para escuchar desde {format_time(start_us)}</b>"
+        tip = (f"<b>Clic para escuchar desde {format_time(start_us)}</b><br>"
+               "Clic derecho para corregirlo, cambiarlo de apartado o borrarlo")
         index = line_at(self._transcript_lines, start_us)
         if index is None:
             return tip
