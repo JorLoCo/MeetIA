@@ -13,6 +13,7 @@ from meetia.store import (
     meeting_file,
     save_points,
     save_transcript,
+    transcript_file,
 )
 
 TRANSCRIPT = Transcript("es", "large-v3-turbo", (Word("Hola", 0, 500_000),))
@@ -40,11 +41,27 @@ def test_meeting_is_saved_in_the_destination_folder(recording: Path, folder: Pat
     assert save_points(folder, recording, TRANSCRIPT, "es", POINTS, "qwen2.5-7b-instruct")
     assert load_points(folder, recording, "large-v3-turbo", "es") == POINTS
     assert load_transcript(folder, recording, ["large-v3-turbo"], "es") == TRANSCRIPT
-    assert [f.name for f in folder.iterdir()] == ["reunión del lunes.meetia"]
+    assert sorted(f.name for f in folder.iterdir()) == [
+        "reunión del lunes - transcripción.txt", "reunión del lunes.meetia"]
     data = json.loads(meeting_file(folder, recording).read_text(encoding="utf-8"))
     assert data["points_model"] == "qwen2.5-7b-instruct" and data["source"] == str(recording.resolve())
     # La grabación sigue donde estaba, sin copias.
     assert [f.name for f in recording.parent.iterdir()] == [recording.name]
+
+
+def test_transcript_text_file(recording: Path, folder: Path) -> None:
+    transcript = Transcript("es", "small", (Word("Hola.", 0, 400_000), Word("Necesitamos", 62_000_000, 62_500_000),
+                                            Word("el", 62_550_000, 62_600_000),
+                                            Word("reporte", 62_650_000, 63_000_000)))
+    save_transcript(folder, recording, transcript, "es")
+    lines = transcript_file(folder, recording).read_text(encoding="utf-8").splitlines()
+    assert lines[0] == "reunión del lunes" and lines[1].endswith(" · 1:03")
+    assert lines[3:] == ["0:00    Hola.", "1:02    Necesitamos el reporte"]
+
+
+def test_points_without_transcript_also_write_the_text_file(recording: Path, folder: Path) -> None:
+    save_points(folder, recording, TRANSCRIPT, "es", POINTS, "m")
+    assert transcript_file(folder, recording).read_text(encoding="utf-8").endswith("0:00    Hola\n")
 
 
 def test_no_points_found_is_remembered(recording: Path, folder: Path) -> None:

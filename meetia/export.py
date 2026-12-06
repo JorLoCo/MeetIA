@@ -10,7 +10,7 @@ from pathlib import Path
 
 from meetia.ai.extract import CATEGORIES, Category, Point
 from meetia.core.colors import COLORS, TEXT_COLOR
-from meetia.core.transcript import Transcript, format_time
+from meetia.core.transcript import Transcript, format_time, group_lines
 
 MARKDOWN_FILTER = "Markdown (*.md)"
 HTML_FILTER = "Página web con colores (*.html)"
@@ -96,6 +96,16 @@ def to_html(info: MeetingInfo, points: Sequence[Point]) -> str:
     else:
         out.append(f"<p>{esc(NO_POINTS)}</p>")
     out += ["</main>", "</body>", "</html>", ""]
+    return "\n".join(out)
+
+
+def transcript_text(info: MeetingInfo, transcript: Transcript) -> str:
+    """La transcripción en texto plano: una frase por línea con su minuto."""
+    out = [info.title, f"{info.day.isoformat()} · {format_time(info.duration_us)}", ""]
+    out += [f"{format_time(line.start_us)}    {line.text}" for line in group_lines(transcript.words)]
+    if transcript.is_empty:
+        out.append("No se oyó nada que transcribir.")
+    out.append("")
     return "\n".join(out)
 
 

@@ -19,6 +19,7 @@ from pathlib import Path
 
 from meetia.ai.extract import Point
 from meetia.core.transcript import Transcript
+from meetia.export import meeting_info, transcript_text
 
 log = logging.getLogger(__name__)
 
@@ -85,9 +86,25 @@ def load_transcript(folder: Path, path: Path, models: Sequence[str], language: s
         return None
 
 
+def transcript_file(folder: Path, path: Path) -> Path:
+    return folder / f"{base_name(path)} - transcripción.txt"
+
+
+def _write_text(file: Path, text: str) -> bool:
+    try:
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(text, encoding="utf-8")
+    except OSError:
+        log.warning("No se pudo guardar %s", file, exc_info=True)
+        return False
+    return True
+
+
 def save_transcript(folder: Path, path: Path, transcript: Transcript, language: str) -> bool:
-    """Guarda la transcripción; los puntos que ya hubiera se pierden (son de otra)."""
-    return _write(meeting_file(folder, path), _new_meeting(path, transcript, language))
+    """Guarda la reunión y la transcripción en texto; los puntos que ya hubiera se pierden."""
+    saved = _write(meeting_file(folder, path), _new_meeting(path, transcript, language))
+    text = transcript_text(meeting_info(path, transcript), transcript)
+    return _write_text(transcript_file(folder, path), text) and saved
 
 
 def _new_meeting(path: Path, transcript: Transcript, language: str) -> dict:
@@ -111,8 +128,10 @@ def load_points(folder: Path, path: Path, model: str, language: str) -> list[Poi
 def save_points(folder: Path, path: Path, transcript: Transcript, language: str,
                 points: Sequence[Point], llm_model: str) -> bool:
     """Añade los puntos a la reunión guardada (y la transcripción, si faltaba)."""
-    data = (_matching(folder, path, [transcript.model], language)
-            or _new_meeting(path, transcript, language))
+    data = _matching(folder, path, [transcript.model], language)
+    if data is None:
+        save_transcript(folder, path, transcript, language)
+        data = _new_meeting(path, transcript, language)
     data["points"] = [{"c": p.category, "t": p.text, "s": p.start_us} for p in points]
     data["points_model"] = llm_model
     data["points_saved"] = datetime.now().isoformat(timespec="seconds")
