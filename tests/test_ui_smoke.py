@@ -19,6 +19,7 @@ from meetia.recycle import RecycleError
 from meetia.store import MeetingPlace, save_transcript
 from meetia.ui.cards import PointsView
 from meetia.ui.main_window import CANCEL, OTHER_NAME, REPLACE, MainWindow
+from meetia.ui.player import PlayerBar
 
 
 @pytest.fixture(scope="module")
@@ -118,6 +119,25 @@ def test_click_on_a_line_plays_from_there(app, tools: FFmpegTools, beeps: Path,
     window.player.toggle()
     wait_until(app, lambda: not window.player.playing)
     window.close()
+
+
+def test_player_goes_through_the_parts(app, tools: FFmpegTools, beeps: Path, tmp_path: Path) -> None:
+    second = tmp_path / "parte 2.wav"
+    shutil.copy(beeps, second)
+    bar = PlayerBar()
+    bar.audio.setMuted(True)
+    bar.set_parts([beeps, second])
+    bar.set_part_durations((3_000_000, 3_000_000))
+    # 4,5 s del tiempo corrido (3,5 s con el segundo de antes) caen en la segunda parte.
+    bar.play_from(4_500_000)
+    wait_until(app, lambda: bar.index == 1 and bar.playing and bar.player.position() >= 400)
+    assert 3_400_000 <= bar.position_us < 6_000_000
+    assert bar.position_label.text().endswith(" / 0:06") and bar.slider.maximum() == 6000
+    # Desde la primera parte, al acabarse sigue sola con la segunda.
+    bar.play_from(2_800_000)
+    wait_until(app, lambda: bar.index == 0 and bar.playing)
+    wait_until(app, lambda: bar.index == 1 and bar.playing and bar.player.position() >= 200)
+    bar.pause()
 
 
 def test_extract_points_lists_them_by_category(app, tools: FFmpegTools, beeps: Path,
