@@ -5,16 +5,18 @@ App de escritorio para Windows que transcribe grabaciones de reuniones de forma 
 ## Qué hace
 
 - Abre una grabación de audio o video (MP3, WAV, M4A, OGG, FLAC, MP4, MKV, MOV, WEBM…) con el
-  botón «Abrir grabación…» o arrastrándola a la ventana.
+  botón «Abrir grabación…» o arrastrándola a la ventana, y pide la carpeta de destino donde
+  quedará todo lo de esa reunión (empieza en la última que se usó).
 - La transcribe con Whisper (faster-whisper) en segundo plano, con barra de progreso y botón
   para cancelar. En una GPU NVIDIA usa `large-v3-turbo`; si la GPU falla, `small` en la CPU.
 - Muestra la transcripción en frases, cada una con el minuto en que se dijo.
 - Abajo hay una barra para escuchar la grabación (la barra espaciadora reproduce o pausa). Un
   clic en una frase de la transcripción la reproduce desde ese momento.
 - Idioma: español (por defecto), automático o inglés.
-- Guarda cada reunión (transcripción y puntos) en `Documentos\MeetIA\reuniones`, con el
-  nombre de la grabación delante. Al volver a abrir la misma grabación se carga al momento con
-  sus puntos, sin transcribirla ni extraerlos otra vez. No se borran solas.
+- En la carpeta de destino guarda, con el nombre de la grabación delante, la transcripción
+  (`- transcripción.txt`), los puntos (`- puntos.md` y `- puntos.html`) y la reunión
+  (`.meetia`). Al abrir el archivo `.meetia` se carga al momento con sus puntos, sin
+  transcribirla ni extraerlos otra vez. La grabación no se mueve, no se copia y no se borra.
 - Con «Extraer puntos», un modelo local de LM Studio (`qwen2.5-7b-instruct`) lee la
   transcripción y la ordena en requerimientos, advertencias, ideas, arreglos, decisiones,
   tareas, fechas y plazos, y dudas sin resolver, cada punto con el minuto en que se dijo. Las
@@ -34,8 +36,7 @@ App de escritorio para Windows que transcribe grabaciones de reuniones de forma 
   y el modelo `qwen2.5-7b-instruct` descargado.
 
 Variables opcionales: `MEETIA_WHISPER_DEVICE` (`auto`, `cuda`, `cpu`),
-`MEETIA_WHISPER_GPU_MODEL`, `MEETIA_WHISPER_CPU_MODEL`, `MEETIA_DATA` (otra carpeta de datos),
-`MEETIA_LLM_URL` y `MEETIA_LLM_MODEL`.
+`MEETIA_WHISPER_GPU_MODEL`, `MEETIA_WHISPER_CPU_MODEL`, `MEETIA_LLM_URL` y `MEETIA_LLM_MODEL`.
 
 ## Uso
 
@@ -50,7 +51,7 @@ Variables opcionales: `MEETIA_WHISPER_DEVICE` (`auto`, `cuda`, `cpu`),
 ```
 
 Las pruebas generan audio sintético con FFmpeg en una carpeta temporal y simulan Whisper y LM Studio: no
-cargan el modelo ni escriben en `Documentos\MeetIA`.
+cargan el modelo ni guardan preferencias en el registro de Windows.
 
 ## Estructura
 
@@ -61,7 +62,8 @@ meetia/ai/extract.py       apartados, trozos y unión de los puntos
 meetia/core/transcript.py  palabras, frases y formato de tiempo
 meetia/media/tools.py      localización y ejecución de FFmpeg (de PromptCut)
 meetia/media/transcribe.py Whisper: audio con FFmpeg y GPU/CPU
-meetia/store.py            reuniones guardadas (transcripción y puntos)
+meetia/store.py            reunión guardada en su carpeta (.meetia, transcripción y puntos)
+meetia/settings.py         última carpeta de destino
 meetia/export.py           exportación a Markdown y HTML
 meetia/core/colors.py      colores de cada apartado
 meetia/ui/main_window.py   ventana principal
