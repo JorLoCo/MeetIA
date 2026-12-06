@@ -18,7 +18,7 @@ App de escritorio para Windows que transcribe grabaciones de reuniones de forma 
   (`.meetia`). Al abrir el archivo `.meetia` se carga al momento con sus puntos, sin
   transcribirla ni extraerlos otra vez. La grabación no se mueve, no se copia y no se borra.
 - Si en la carpeta de destino ya hay archivos de otra reunión con el mismo nombre, pregunta si
-  reemplazarlos, guardarlos con otro nombre o cancelar.
+  reemplazarlos (van a la Papelera de reciclaje), guardarlos con otro nombre o cancelar.
 - Con «Extraer puntos», un modelo local de LM Studio (`qwen2.5-7b-instruct`) lee la
   transcripción y la ordena en requerimientos, advertencias, ideas, arreglos, decisiones,
   tareas, fechas y plazos, y dudas sin resolver, cada punto con el minuto en que se dijo. Las
@@ -66,6 +66,7 @@ meetia/media/tools.py      localización y ejecución de FFmpeg (de PromptCut)
 meetia/media/transcribe.py Whisper: audio con FFmpeg y GPU/CPU
 meetia/store.py            reunión guardada en su carpeta (.meetia, transcripción y puntos)
 meetia/settings.py         última carpeta de destino
+meetia/recycle.py          enviar archivos a la Papelera de reciclaje
 meetia/export.py           exportación a Markdown y HTML
 meetia/core/colors.py      colores de cada apartado
 meetia/ui/main_window.py   ventana principal
