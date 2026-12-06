@@ -10,6 +10,7 @@ import pytest
 from meetia.core.transcript import Word
 from meetia.media import transcribe
 from meetia.media.tools import FFmpegTools
+from meetia.store import MeetingPlace
 from meetia.media.transcribe import (
     SAMPLE_RATE,
     TranscriptionError,
@@ -51,18 +52,18 @@ def fake_whisper(monkeypatch: pytest.MonkeyPatch):
 def test_transcript_is_stored_in_the_destination_folder(tools: FFmpegTools, beeps: Path,
                                                        fake_whisper, tmp_path: Path) -> None:
     calls, _ = fake_whisper
-    folder = tmp_path / "resultados"
-    first = transcribe_file(tools.ffmpeg, beeps, WhisperConfig(), threading.Event(), folder=folder)
+    place = MeetingPlace.for_recording(tmp_path / "resultados", beeps)
+    first = transcribe_file(tools.ffmpeg, beeps, WhisperConfig(), threading.Event(), place=place)
     assert first.words == (Word("hola", 1_000_000, 1_400_000),) and first.model == "large-v3-turbo"
-    stored = folder / "reunión del lunes.meetia"
+    stored = tmp_path / "resultados" / "reunión del lunes.meetia"
     assert json.loads(stored.read_text(encoding="utf-8"))["source"] == str(beeps.resolve())
     # La segunda vez se lee de disco, sin Whisper.
     assert transcribe_file(tools.ffmpeg, beeps, WhisperConfig(), threading.Event(),
-                           folder=folder) == first
+                           place=place) == first
     assert calls == ["cuda:large-v3-turbo:es"]
     # Otro idioma es otra transcripción.
     transcribe_file(tools.ffmpeg, beeps, WhisperConfig(language="auto"), threading.Event(),
-                    folder=folder)
+                    place=place)
     assert calls[-1] == "cuda:large-v3-turbo:auto"
 
 

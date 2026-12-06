@@ -37,7 +37,7 @@ from meetia.media.transcribe import (
 )
 from meetia.export import EXPORT_FILTERS, export_points, export_target, meeting_info
 from meetia.settings import last_destination, remember_destination
-from meetia.store import MEETING_SUFFIX, load_points, meeting_source, save_points
+from meetia.store import MEETING_SUFFIX, MeetingPlace, load_points, meeting_source, save_points
 from meetia.ui.cards import PointsView
 from meetia.ui.player import PlayerBar
 from meetia.ui.tasks import BackgroundTasks
@@ -81,6 +81,7 @@ class MainWindow(QMainWindow):
         self._job_id = 0
         self._path: Path | None = None
         self.destination: Path | None = None  # carpeta con todo lo de la reunión abierta
+        self.place: MeetingPlace | None = None  # sus archivos en esa carpeta
         self._language = "es"  # con el que se transcribió: parte de la clave de la reunión guardada
         self.transcript: Transcript | None = None
         self.points_found: list[Point] | None = None
@@ -203,10 +204,12 @@ class MainWindow(QMainWindow):
         index = self.language.findData(language)
         if index >= 0:
             self.language.setCurrentIndex(index)
-        self.open_path(recording, file.parent)
+        self.open_path(recording, place=MeetingPlace.of_meeting_file(file))
 
-    def open_path(self, path: Path, destination: Path | None = None) -> None:
-        """Abre una grabación; sin ``destination``, pregunta en qué carpeta guardar los resultados."""
+    def open_path(self, path: Path, destination: Path | None = None, *,
+                  place: MeetingPlace | None = None) -> None:
+        """Abre una grabación; sin ``destination`` ni ``place``, pregunta en qué carpeta guardar
+        los resultados."""
         if path.suffix.lower() == MEETING_SUFFIX:
             self.open_meeting(path)
             return
@@ -216,13 +219,16 @@ class MainWindow(QMainWindow):
         if not path.is_file():
             QMessageBox.warning(self, "No se encontró", f"No existe el archivo:\n{path}")
             return
-        if destination is None:
-            destination = self.ask_destination(path)
+        if place is None:
             if destination is None:
-                return
+                destination = self.ask_destination(path)
+                if destination is None:
+                    return
+            place = MeetingPlace.for_recording(destination, path)
         self.cancel()
         self._path = path
-        self.destination = destination
+        self.place = place
+        self.destination = place.folder
         self.transcript = None
         self.points_found = None
         self.lines.clear()
@@ -245,7 +251,7 @@ class MainWindow(QMainWindow):
         config = WhisperConfig.from_env(self.language.currentData())
         self._language = config.language or "auto"
         ffmpeg = self._tools.ffmpeg
-        folder = self.destination
+        place = self.place
         signals = self._signals
         self.progress.setValue(0)
         self.status.setText("Preparando…")
@@ -258,7 +264,7 @@ class MainWindow(QMainWindow):
             check()
             return transcribe_file(ffmpeg, path, config, cancel,
                                    on_progress=lambda f: (check(), signals.progress.emit(f)),
-                                   on_status=signals.status.emit, folder=folder)
+                                   on_status=signals.status.emit, place=place)
 
         self._tasks.submit(work,
                            lambda result: self._transcribed(job_id, result),
@@ -269,8 +275,8 @@ class MainWindow(QMainWindow):
             return
         self.transcript = transcript
         self.show_transcript(transcript)
-        if self._path is not None and self.destination is not None and not transcript.is_empty:
-            saved = load_points(self.destination, self._path, transcript.model, self._language)
+        if self._path is not None and self.place is not None and not transcript.is_empty:
+            saved = load_points(self.place, self._path, transcript.model, self._language)
             if saved is not None:
                 self.points_found = saved
                 self.show_points(saved, saved_before=True)
@@ -334,8 +340,8 @@ class MainWindow(QMainWindow):
         self.points_found = points
         self._set_busy(False)
         self.show_points(points)
-        if self._path is not None and self.destination is not None and self.transcript is not None:
-            if not save_points(self.destination, self._path, self.transcript, self._language,
+        if self._path is not None and self.place is not None and self.transcript is not None:
+            if not save_points(self.place, self._path, self.transcript, self._language,
                                points, llm_model):
                 self.status.setText(self.status.text() + " · no se pudieron guardar")
 
@@ -367,8 +373,8 @@ class MainWindow(QMainWindow):
     def export(self) -> None:
         if self.points_found is None or self.transcript is None or self._path is None:
             return
-        folder = self.destination or self._path.parent
-        suggested = folder / f"{self._path.stem} - puntos.md"
+        place = self.place or MeetingPlace.for_recording(self._path.parent, self._path)
+        suggested = place.points_files[0]
         name, chosen = QFileDialog.getSaveFileName(self, "Exportar puntos", str(suggested),
                                                    EXPORT_FILTERS)
         if not name:

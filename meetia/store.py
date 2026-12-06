@@ -1,10 +1,11 @@
 """Reunión guardada en su carpeta de destino: la transcripción y, si se extrajeron, sus puntos.
 
-Cada reunión es ``<nombre de la grabación>.meetia`` (JSON) en la carpeta que se eligió al
-abrirla. Guarda el tamaño y la fecha de la grabación, el modelo de Whisper y el idioma
-pedido: si la grabación cambia o se pide otro idioma, se transcribe otra vez. Con ese
-archivo, la reunión se vuelve a abrir sin transcribirla ni extraer sus puntos otra vez.
-La grabación no se mueve, no se copia y no se borra.
+Todos los archivos de una reunión comparten un nombre (al principio, el de la grabación) en
+la carpeta que se eligió al abrirla: ``<nombre>.meetia`` (JSON), ``<nombre> - transcripción.txt``
+y ``<nombre> - puntos.md``/``.html``. El ``.meetia`` guarda el tamaño y la fecha de la
+grabación, el modelo de Whisper y el idioma pedido: si la grabación cambia o se pide otro
+idioma, se transcribe otra vez. Con ese archivo, la reunión se vuelve a abrir sin
+transcribirla ni extraer sus puntos otra vez. La grabación no se mueve, no se copia y no se borra.
 """
 
 from __future__ import annotations
@@ -14,6 +15,7 @@ import logging
 import os
 import re
 from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
@@ -27,13 +29,42 @@ STORE_VERSION = 2
 MEETING_SUFFIX = ".meetia"
 
 
-def base_name(path: Path) -> str:
-    """Nombre de la grabación apto para archivos (lo comparten todos sus resultados)."""
-    return re.sub(r'[<>:"/\\|?*\x00-\x1f]+', "", path.stem).strip(" .")[:80] or "grabacion"
+def clean_name(text: str) -> str:
+    """``text`` apto como nombre de archivo de Windows."""
+    return re.sub(r'[<>:"/\\|?*\x00-\x1f]+', "", text).strip(" .")[:80] or "grabacion"
 
 
-def meeting_file(folder: Path, path: Path) -> Path:
-    return folder / f"{base_name(path)}{MEETING_SUFFIX}"
+@dataclass(frozen=True, slots=True)
+class MeetingPlace:
+    """Dónde quedan los archivos de una reunión: su carpeta y el nombre que comparten."""
+
+    folder: Path
+    name: str
+
+    @classmethod
+    def for_recording(cls, folder: Path, path: Path) -> MeetingPlace:
+        return cls(folder, clean_name(path.stem))
+
+    @classmethod
+    def of_meeting_file(cls, file: Path) -> MeetingPlace:
+        return cls(file.parent, file.stem)
+
+    @property
+    def meeting_file(self) -> Path:
+        return self.folder / f"{self.name}{MEETING_SUFFIX}"
+
+    @property
+    def transcript_file(self) -> Path:
+        return self.folder / f"{self.name} - transcripción.txt"
+
+    @property
+    def points_files(self) -> tuple[Path, Path]:
+        """Los puntos en los dos formatos de «Exportar…»: Markdown y la página con colores."""
+        return self.folder / f"{self.name} - puntos.md", self.folder / f"{self.name} - puntos.html"
+
+    @property
+    def files(self) -> tuple[Path, ...]:
+        return (self.meeting_file, self.transcript_file, *self.points_files)
 
 
 def _recording_key(path: Path) -> dict:
@@ -64,40 +95,6 @@ def _write(file: Path, data: dict) -> bool:
     return True
 
 
-def _matching(folder: Path, path: Path, models: Sequence[str], language: str) -> dict | None:
-    """Los datos guardados, si son de esta misma grabación, idioma y uno de ``models``."""
-    data = _read(meeting_file(folder, path))
-    if data is None or data.get("version") != STORE_VERSION:
-        return None
-    if data.get("recording") != _recording_key(path) or data.get("requested_language") != language:
-        return None
-    return data if data.get("model") in models else None
-
-
-def meeting_source(file: Path) -> tuple[Path, str] | None:
-    """De un archivo ``.meetia``: la grabación y el idioma con que se transcribió."""
-    data = _read(file)
-    if data is None or data.get("version") != STORE_VERSION or not data.get("source"):
-        return None
-    return Path(str(data["source"])), str(data.get("requested_language", "es"))
-
-
-def load_transcript(folder: Path, path: Path, models: Sequence[str], language: str) -> Transcript | None:
-    """La transcripción guardada en ``folder``, si se hizo con uno de ``models``."""
-    data = _matching(folder, path, models, language)
-    if data is None:
-        return None
-    try:
-        return Transcript.from_dict(data)
-    except (KeyError, TypeError, ValueError):
-        log.warning("Transcripción guardada ilegible: %s", meeting_file(folder, path))
-        return None
-
-
-def transcript_file(folder: Path, path: Path) -> Path:
-    return folder / f"{base_name(path)} - transcripción.txt"
-
-
 def _write_text(file: Path, text: str) -> bool:
     try:
         file.parent.mkdir(parents=True, exist_ok=True)
@@ -108,11 +105,14 @@ def _write_text(file: Path, text: str) -> bool:
     return True
 
 
-def save_transcript(folder: Path, path: Path, transcript: Transcript, language: str) -> bool:
-    """Guarda la reunión y la transcripción en texto; los puntos que ya hubiera se pierden."""
-    saved = _write(meeting_file(folder, path), _new_meeting(path, transcript, language))
-    text = transcript_text(meeting_info(path, transcript), transcript)
-    return _write_text(transcript_file(folder, path), text) and saved
+def _matching(place: MeetingPlace, path: Path, models: Sequence[str], language: str) -> dict | None:
+    """Los datos guardados, si son de esta misma grabación, idioma y uno de ``models``."""
+    data = _read(place.meeting_file)
+    if data is None or data.get("version") != STORE_VERSION:
+        return None
+    if data.get("recording") != _recording_key(path) or data.get("requested_language") != language:
+        return None
+    return data if data.get("model") in models else None
 
 
 def _new_meeting(path: Path, transcript: Transcript, language: str) -> dict:
@@ -121,9 +121,37 @@ def _new_meeting(path: Path, transcript: Transcript, language: str) -> dict:
             **transcript.to_dict()}
 
 
-def load_points(folder: Path, path: Path, model: str, language: str) -> list[Point] | None:
+def meeting_source(file: Path) -> tuple[Path, str] | None:
+    """De un archivo ``.meetia``: la grabación y el idioma con que se transcribió."""
+    data = _read(file)
+    if data is None or data.get("version") != STORE_VERSION or not data.get("source"):
+        return None
+    return Path(str(data["source"])), str(data.get("requested_language", "es"))
+
+
+def load_transcript(place: MeetingPlace, path: Path, models: Sequence[str],
+                    language: str) -> Transcript | None:
+    """La transcripción guardada, si se hizo con uno de ``models``."""
+    data = _matching(place, path, models, language)
+    if data is None:
+        return None
+    try:
+        return Transcript.from_dict(data)
+    except (KeyError, TypeError, ValueError):
+        log.warning("Transcripción guardada ilegible: %s", place.meeting_file)
+        return None
+
+
+def save_transcript(place: MeetingPlace, path: Path, transcript: Transcript, language: str) -> bool:
+    """Guarda la reunión y la transcripción en texto; los puntos que ya hubiera se pierden."""
+    saved = _write(place.meeting_file, _new_meeting(path, transcript, language))
+    text = transcript_text(meeting_info(path, transcript), transcript)
+    return _write_text(place.transcript_file, text) and saved
+
+
+def load_points(place: MeetingPlace, path: Path, model: str, language: str) -> list[Point] | None:
     """Los puntos guardados, o None si todavía no se extrajeron."""
-    data = _matching(folder, path, [model], language)
+    data = _matching(place, path, [model], language)
     if data is None or not isinstance(data.get("points"), list):
         return None
     try:
@@ -133,24 +161,18 @@ def load_points(folder: Path, path: Path, model: str, language: str) -> list[Poi
         return None
 
 
-def save_points(folder: Path, path: Path, transcript: Transcript, language: str,
+def save_points(place: MeetingPlace, path: Path, transcript: Transcript, language: str,
                 points: Sequence[Point], llm_model: str) -> bool:
     """Añade los puntos a la reunión guardada (y la transcripción, si faltaba)."""
-    data = _matching(folder, path, [transcript.model], language)
+    data = _matching(place, path, [transcript.model], language)
     if data is None:
-        save_transcript(folder, path, transcript, language)
+        save_transcript(place, path, transcript, language)
         data = _new_meeting(path, transcript, language)
     data["points"] = [{"c": p.category, "t": p.text, "s": p.start_us} for p in points]
     data["points_model"] = llm_model
     data["points_saved"] = datetime.now().isoformat(timespec="seconds")
-    saved = _write(meeting_file(folder, path), data)
+    saved = _write(place.meeting_file, data)
     info = meeting_info(path, transcript)
-    markdown, page = points_files(folder, path)
+    markdown, page = place.points_files
     saved = _write_text(markdown, to_markdown(info, points)) and saved
     return _write_text(page, to_html(info, points)) and saved
-
-
-def points_files(folder: Path, path: Path) -> tuple[Path, Path]:
-    """Los puntos en los dos formatos de «Exportar…»: Markdown y la página con colores."""
-    stem = f"{base_name(path)} - puntos"
-    return folder / f"{stem}.md", folder / f"{stem}.html"

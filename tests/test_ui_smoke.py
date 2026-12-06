@@ -14,6 +14,7 @@ from meetia.core.transcript import Word
 from meetia.media import transcribe
 from meetia.media.tools import FFmpegTools, ToolCancelled
 from meetia.ui.cards import PointsView
+from meetia.store import MeetingPlace, save_transcript
 from meetia.ui.main_window import MainWindow
 
 
@@ -50,7 +51,7 @@ def wait_until(app, condition, timeout=10.0) -> None:
 
 def test_open_transcribes_and_lists_lines(app, tools: FFmpegTools, beeps: Path,
                                           monkeypatch: pytest.MonkeyPatch) -> None:
-    def fake(ffmpeg, path, config, cancel, on_progress, on_status, folder):
+    def fake(ffmpeg, path, config, cancel, on_progress, on_status, place):
         on_status("Transcribiendo…")
         on_progress(0.5)
         return transcribe.Transcript("es", "large-v3-turbo", (
@@ -201,8 +202,8 @@ def test_opening_the_meetia_file_reopens_the_meeting(
 
     seen = {}
 
-    def transcribe_again(ffmpeg, path, config, cancel, on_progress, on_status, folder):
-        seen.update(path=path, language=config.language, folder=folder)
+    def transcribe_again(ffmpeg, path, config, cancel, on_progress, on_status, place):
+        seen.update(path=path, language=config.language, place=place)
         return transcribe.Transcript("es", "small", (Word("Hola.", 0, 1),))
 
     monkeypatch.setattr("meetia.ui.main_window.transcribe_file", transcribe_again)
@@ -214,7 +215,8 @@ def test_opening_the_meetia_file_reopens_the_meeting(
     window.open_path(destination / "reunión del lunes.meetia")
     wait_until(app, lambda: window.transcript is not None)
     assert len(folder_asks) == asks_before  # no pregunta la carpeta: es la del archivo
-    assert seen == {"path": beeps, "language": "es", "folder": destination}
+    assert seen == {"path": beeps, "language": "es",
+                    "place": MeetingPlace(destination, "reunión del lunes")}
     assert window.destination == destination and window.language.currentData() == "es"
     assert [r.text_label.text() for r in window.points.rows] == ["Usar Stripe"]
     window.close()
@@ -222,14 +224,14 @@ def test_opening_the_meetia_file_reopens_the_meeting(
 
 def test_meetia_file_whose_recording_is_gone(app, tools: FFmpegTools, beeps: Path, destination: Path,
                                              monkeypatch: pytest.MonkeyPatch) -> None:
-    from meetia.store import meeting_file, save_transcript
-    save_transcript(destination, beeps, transcribe.Transcript("es", "small", ()), "es")
+    place = MeetingPlace.for_recording(destination, beeps)
+    save_transcript(place, beeps, transcribe.Transcript("es", "small", ()), "es")
     beeps.unlink()
     warnings: list[str] = []
     monkeypatch.setattr("meetia.ui.main_window.QMessageBox.warning",
                         lambda parent, title, text: warnings.append(title))
     window = MainWindow(tools)
-    window.open_path(meeting_file(destination, beeps))
+    window.open_path(place.meeting_file)
     assert warnings == ["No se encontró la grabación"] and window.destination is None
     (destination / "otra.meetia").write_text("{roto", encoding="utf-8")
     window.open_path(destination / "otra.meetia")
@@ -318,7 +320,7 @@ def test_extraction_error_and_cancel(app, tools: FFmpegTools, beeps: Path,
 
 
 def test_cancel(app, tools: FFmpegTools, beeps: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    def slow(ffmpeg, path, config, cancel, on_progress, on_status, folder):
+    def slow(ffmpeg, path, config, cancel, on_progress, on_status, place):
         while not cancel.is_set():
             time.sleep(0.01)
         raise ToolCancelled("cancelada")

@@ -21,7 +21,7 @@ from pathlib import Path
 
 from meetia.core.transcript import US_PER_SECOND, Transcript, Word
 from meetia.media.tools import ToolCancelled, run_tool
-from meetia.store import load_transcript, save_transcript
+from meetia.store import MeetingPlace, load_transcript, save_transcript
 
 log = logging.getLogger(__name__)
 
@@ -152,11 +152,11 @@ def transcribe_file(
     cancel: threading.Event,
     on_progress: Callable[[float], None] = lambda _f: None,
     on_status: Callable[[str], None] = lambda _s: None,
-    folder: Path | None = None,
+    place: MeetingPlace | None = None,
 ) -> Transcript:
     """Transcribe ``path`` (bloqueante; llamar desde un hilo).
 
-    Con ``folder``, primero busca allí la reunión guardada y, si no está, la guarda al acabar.
+    Con ``place``, primero busca allí la reunión guardada y, si no está, la guarda al acabar.
     """
     if not whisper_available():
         raise TranscriptionError("Falta faster-whisper (usa el entorno de Python de PromptCut)")
@@ -167,8 +167,8 @@ def transcribe_file(
     if config.device in ("auto", "cpu"):
         devices.append("cpu")
     models = {"cuda": config.gpu_model, "cpu": config.cpu_model}
-    if folder is not None:
-        stored = load_transcript(folder, path, [models[d] for d in devices], language)
+    if place is not None:
+        stored = load_transcript(place, path, [models[d] for d in devices], language)
         if stored is not None:
             return stored
 
@@ -195,7 +195,7 @@ def transcribe_file(
             last_error = exc
             continue
         transcript = Transcript(language_found, models[device], tuple(words))
-        if folder is not None:
-            save_transcript(folder, path, transcript, language)
+        if place is not None:
+            save_transcript(place, path, transcript, language)
         return transcript
     raise TranscriptionError(f"No se pudo transcribir: {last_error or 'no hay dispositivo disponible'}")
