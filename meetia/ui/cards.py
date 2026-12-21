@@ -17,6 +17,7 @@ from meetia.core.transcript import format_time
 EDIT_TEXT = "Corregir…"
 MOVE_TO = "Cambiar de apartado"
 DELETE = "Borrar el punto…"
+AI_NOTICE = "Puntos generados por IA: revísalos contra la grabación"
 
 
 class PointRow(QFrame):
@@ -155,6 +156,11 @@ class PointsView(QScrollArea):
                 column.addStretch(1)
                 grid.addLayout(column, 1)
             outer.addLayout(grid)
+            notice = QLabel(AI_NOTICE)
+            notice.setObjectName("hintSmall")
+            notice.setStyleSheet("font-size: 11px;")
+            notice.setAlignment(Qt.AlignmentFlag.AlignRight)
+            outer.addWidget(notice)
         elif empty_text:
             label = QLabel(empty_text)
             label.setObjectName("hint")

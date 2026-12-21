@@ -18,7 +18,7 @@ from meetia.media import transcribe
 from meetia.media.tools import FFmpegTools, ToolCancelled
 from meetia.recycle import RecycleError
 from meetia.store import MeetingPlace, load_points, load_transcript, save_transcript
-from meetia.ui.cards import DELETE, EDIT_TEXT, MOVE_TO, PointsView
+from meetia.ui.cards import AI_NOTICE, DELETE, EDIT_TEXT, MOVE_TO, PointsView
 from meetia.ui.editors import DELETE as EDITOR_DELETE
 from meetia.ui.editors import NEXT, LineEditor, PointEditor
 from meetia.ui.main_window import CANCEL, OTHER_NAME, REPLACE, MainWindow
@@ -724,6 +724,7 @@ def test_points_view_without_points(app) -> None:
     view = PointsView()
     view.show_points([Point("ideas", "Una idea", 0)])
     assert len(view.cards) == 1
+    assert view.widget().findChild(QLabel, "hintSmall").text() == AI_NOTICE
     view.show_points([], "Nada por aquí")
     assert view.cards == [] and view.rows == []
     assert view.widget().findChild(QLabel).text() == "Nada por aquí"
