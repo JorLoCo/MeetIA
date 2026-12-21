@@ -45,32 +45,32 @@ CATEGORIES = (
     Category("requerimientos", "Requerimientos",
              "lo que el cliente pide que el sistema o producto haga, tenga o cumpla "
              "(funciones, datos, reglas del negocio)",
-             "El sistema debe enviar un correo al confirmar cada pedido"),
+             "El sistema debe enviar un correo cuando venza cada préstamo"),
     Category("advertencias", "Advertencias",
              "un riesgo, un problema posible o una restricción que alguien señaló («cuidado "
              "con…», «el problema es que…», «si no…»), también sobre el sistema",
-             "Si se borra un cliente se pierden sus facturas"),
+             "Si se borra un socio se pierden sus préstamos"),
     Category("ideas", "Ideas",
              "una propuesta o sugerencia que se mencionó pero no se acordó",
-             "Quizá más adelante agregar pagos con tarjeta"),
+             "Quizá más adelante avisar por teléfono de cada multa"),
     Category("arreglos", "Arreglos",
              "corregir o cambiar algo que ya existe y falla, está mal o no gusta",
-             "Corregir el total del carrito, que no suma el envío"),
+             "Corregir el buscador, que no encuentra los títulos con tilde"),
     Category("decisiones", "Decisiones",
              "algo que en la reunión quedó acordado o confirmado («así lo dejamos», «de "
              "acuerdo, que sea…»), también sobre cómo será el sistema",
-             "Los precios se mostrarán con IVA incluido"),
+             "Las multas se mostrarán en la ficha de cada socio"),
     Category("tareas", "Tareas",
              "una acción concreta que alguien se comprometió a hacer fuera de la reunión "
              "(enviar, revisar, preparar, probar…); no es lo que debe hacer el sistema",
-             "Enviar el catálogo actualizado en PDF"),
+             "Enviar la lista actualizada de libros en PDF"),
     Category("fechas_plazos", "Fechas y plazos",
              "cualquier día, fecha, hora o plazo que se mencionó, aunque sea aproximado («el "
              "viernes», «en dos semanas», «antes de fin de mes»): entregas, próxima reunión…",
              "Entregar la primera versión el viernes 20"),
     Category("dudas", "Dudas sin resolver",
              "una pregunta que quedó sin respuesta o un tema que quedó sin decidir",
-             "No se sabe si las devoluciones las aprueba el almacén o la tienda"),
+             "No se sabe si las multas las cobra la biblioteca o cada maestro"),
 )
 _ORDER = {c.key: i for i, c in enumerate(CATEGORIES)}
 # Sección que va antes de los apartados: repite los puntos marcados como principales.
@@ -131,7 +131,7 @@ SYSTEM_PROMPT = (
     "desarrollador, jefe…): escribe solo el contenido, de forma impersonal. Por ejemplo, "
     "«Laura enviará el presupuesto» se escribe «Enviar el presupuesto».\n"
     "- Cuando se muestra el sistema en una demostración, lo que solo se narra o se describe "
-    "(«aquí le damos clic», «en esta pantalla aparecen las cajas») no es un punto. Solo lo es "
+    "(«aquí le damos clic», «en esta pantalla aparecen los libros») no es un punto. Solo lo es "
     "si alguien pide un cambio, pregunta algo, advierte de algo, acuerda algo o se "
     "compromete a algo.\n"
     "- Lo que el sistema ya hace y solo se muestra no es un requerimiento. Lo que se pide que "
@@ -344,7 +344,7 @@ DEADLINE_PROMPT = (
     "25 palabras), de forma impersonal y sin nombres de personas. Ejemplo: «Volver a reunirse "
     "la próxima semana para resolver dudas».\n"
     "- No es un plazo cuando el tiempo solo describe cómo se trabaja siempre o es un ejemplo "
-    "(«lo que llega el lunes se envía el martes», «la etiqueta lleva la fecha de hoy»): no lo "
+    "(«las plantas se riegan los lunes y los jueves», «la ficha lleva la fecha de hoy»): no lo "
     "pongas.\n"
     "- \"minuto\": el tiempo entre corchetes de la línea donde se dijo, copiado tal cual.\n"
     "- Solo lo que se dice en el texto; no inventes nada. Si no hay ningún plazo, devuelve la "

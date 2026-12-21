@@ -57,21 +57,33 @@ App de escritorio para Windows que transcribe grabaciones de reuniones de forma 
 
 ## Requisitos
 
-- Windows 10/11, Python 3.13.
+- Windows 10/11 y Python 3.13.
 - FFmpeg en el `PATH` (o su ruta en la variable `MEETIA_FFMPEG`).
-- Las mismas dependencias que PromptCut (`requirements.txt`). MeetIA usa el entorno de Python
-  de PromptCut, así que no hay que instalar nada más.
+- Para transcribir en la GPU, una tarjeta NVIDIA; sin ella, Whisper usa la CPU.
 - Para extraer los puntos: LM Studio con el servidor local iniciado (`http://localhost:1234`)
   y el modelo `qwen2.5-7b-instruct` descargado.
 
 Variables opcionales: `MEETIA_WHISPER_DEVICE` (`auto`, `cuda`, `cpu`),
 `MEETIA_WHISPER_GPU_MODEL`, `MEETIA_WHISPER_CPU_MODEL`, `MEETIA_LLM_URL`, `MEETIA_LLM_MODEL` y
 `MEETIA_LLM_CONTEXT` (contexto con que se carga el modelo; 16384 si no se indica).
+`MEETIA_PYTHON`: ruta de un `python.exe` con que `MeetIA.cmd` abre la app si no hay `.venv`.
+
+## Instalación
+
+En la carpeta del proyecto:
+
+```powershell
+py -3.13 -m venv .venv
+.venv\Scripts\python -m pip install -r requirements.txt
+```
+
+La instalación ocupa unos 3 GB, la mayor parte por las bibliotecas de CUDA. La primera vez
+que transcribe, Whisper descarga su modelo.
 
 ## Uso
 
 ```powershell
-..\PromptCut\.venv\Scripts\python app.py               # o: app.py ruta\a\la\grabacion.mp4
+.venv\Scripts\python app.py               # o: app.py ruta\a\la\grabacion.mp4
 ```
 
 O doble clic en `MeetIA.cmd`, que abre la app sin consola; se le puede arrastrar encima una
@@ -80,7 +92,7 @@ grabación, varias partes o un `.meetia`.
 ## Pruebas
 
 ```powershell
-..\PromptCut\.venv\Scripts\python -m pytest
+.venv\Scripts\python -m pytest
 ```
 
 Las pruebas generan audio sintético con FFmpeg en una carpeta temporal y simulan Whisper y LM Studio: no
@@ -90,10 +102,10 @@ cargan el modelo ni guardan preferencias en el registro de Windows.
 
 ```
 app.py                     punto de entrada
-meetia/ai/lmstudio.py      cliente de LM Studio (de PromptCut)
+meetia/ai/lmstudio.py      cliente de LM Studio
 meetia/ai/extract.py       apartados, trozos, unión de los puntos y «Lo principal»
 meetia/core/transcript.py  palabras con su confianza, frases, corrección y formato de tiempo
-meetia/media/tools.py      localización y ejecución de FFmpeg (de PromptCut)
+meetia/media/tools.py      localización y ejecución de FFmpeg
 meetia/media/transcribe.py Whisper: audio con FFmpeg y GPU/CPU
 meetia/media/parts.py      partes de una grabación: orden y cuáles van antes y después
 meetia/store.py            reunión guardada en su carpeta (.meetia, transcripción y puntos)
@@ -106,6 +118,6 @@ meetia/ui/player.py        barra para escuchar la grabación
 meetia/ui/cards.py         tarjetas de colores de los puntos y su menú de clic derecho
 meetia/ui/transcript_view.py frases con las palabras dudosas subrayadas
 meetia/ui/editors.py       ventanas para corregir un punto o una frase
-meetia/ui/tasks.py         tareas en segundo plano (de PromptCut)
+meetia/ui/tasks.py         tareas en segundo plano
 tests/                     pytest
 ```

@@ -76,10 +76,10 @@ def test_doubtful_words_of_each_line() -> None:
 def test_short_and_common_words_are_never_doubtful() -> None:
     words = [Word(text, i * 10, i * 10 + 5, 0.1) for i, text in enumerate(
         ["Pero", "no", "o", "y", "es", "para", "voy", "«Eso»", "¿cómo", "nosotros", "Sorsal,",
-         "facturas."])]
+         "estantes."])]
     (ranges,) = line_doubts(words, 0.5)
     text = group_lines(words)[0].text
-    assert [text[a:b] for a, b in ranges] == ["Sorsal,", "facturas."]
+    assert [text[a:b] for a, b in ranges] == ["Sorsal,", "estantes."]
     assert is_doubt_candidate("Zorzal") and not is_doubt_candidate("¡Pues!")
     assert not is_doubt_candidate("hay") and is_doubt_candidate("hoyo")
 

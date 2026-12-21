@@ -11,7 +11,7 @@ from difflib import SequenceMatcher
 US_PER_SECOND = 1_000_000
 
 # Una frase se corta en una pausa, al final de una oración o al llegar a este tamaño.
-# Más larga que en PromptCut: en una reunión se lee mejor por ideas completas.
+# Es larga porque en una reunión se lee mejor por ideas completas.
 LINE_GAP_US = 1_000_000
 LINE_MAX_WORDS = 40
 _SENTENCE_END = (".", "?", "!", "…")

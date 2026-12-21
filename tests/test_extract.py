@@ -259,7 +259,7 @@ def test_truncated_answer_is_retried_in_halves(monkeypatch: pytest.MonkeyPatch) 
 
 MANY = [Point("tareas", text, n * 60 * S) for n, text in enumerate(DISTINCT + [
     "Revisar contratos pendientes", "Llamar al proveedor eléctrico", "Diseñar nuevas tarjetas",
-    "Actualizar manuales técnicos", "Probar impresoras térmicas", "Ordenar facturas viejas"], 1)]
+    "Regar las plantas del jardín", "Mover los estantes a la sala", "Forrar los libros nuevos"], 1)]
 
 
 def test_main_points_are_chosen_by_number(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -107,7 +107,7 @@ class PlayerBar(QWidget):
             self._seek(max(start_us - SEEK_LEAD_US, 0) // 1000, play=True)
 
     def pause(self) -> None:
-        # Solo se pausa al cerrar (como en PromptCut): stop() puede bloquear el backend de
+        # Solo se pausa al cerrar: stop() puede bloquear el backend de
         # FFmpeg de Qt. Cambiar de parte sí necesita setSource().
         self.player.pause()
 

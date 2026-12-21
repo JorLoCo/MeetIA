@@ -2,5 +2,27 @@
 __pycache__/
 *.pyc
 .pytest_cache/
+build/
+dist/
+*.egg-info/
+*.log
+.env
 CLAUDE.local.md
-.claude/settings.local.json
+.claude/
+
+# Grabaciones
+*.mp3
+*.wav
+*.m4a
+*.ogg
+*.flac
+*.mp4
+*.mkv
+*.mov
+*.webm
+
+# Resultados de MeetIA
+*.meetia
+* - transcripción.txt
+* - puntos.md
+* - puntos.html

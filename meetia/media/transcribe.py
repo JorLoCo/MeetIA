@@ -1,4 +1,4 @@
-"""Transcripción local de grabaciones con faster-whisper (adaptado de PromptCut).
+"""Transcripción local de grabaciones con faster-whisper.
 
 El audio se extrae con FFmpeg (16 kHz mono, float32). En una GPU NVIDIA se usa
 ``large-v3-turbo``; si la GPU falla (sin CUDA, sin memoria), se repite en CPU
@@ -183,7 +183,7 @@ def transcribe_file(
     Con ``place``, primero busca allí la reunión guardada y, si no está, la guarda al acabar.
     """
     if not whisper_available():
-        raise TranscriptionError("Falta faster-whisper (usa el entorno de Python de PromptCut)")
+        raise TranscriptionError("Falta faster-whisper (instala requirements.txt en el .venv de MeetIA)")
     language = config.language or "auto"
     parts = as_parts(recording)
     devices: list[str] = []

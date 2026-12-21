@@ -1,4 +1,4 @@
-"""Cliente mínimo del servidor local de LM Studio (API compatible con OpenAI, de PromptCut).
+"""Cliente mínimo del servidor local de LM Studio (API compatible con OpenAI).
 
 Solo biblioteca estándar. La respuesta se pide en streaming para poder
 cancelarla entre fragmentos y con ``response_format`` de tipo ``json_schema``,
