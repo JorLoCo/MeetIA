@@ -1,6 +1,11 @@
 # MeetIA
 
-App de escritorio para Windows que transcribe grabaciones de reuniones de forma 100 % local.
+App de escritorio para Windows que transcribe grabaciones de reuniones de forma 100 % local
+con Whisper y, con un modelo local de LM Studio, extrae sus puntos importantes:
+requerimientos, advertencias, ideas, arreglos, decisiones, tareas, fechas y plazos, y dudas
+sin resolver, cada uno con el minuto en que se dijo, además de una sección «Lo principal».
+La transcripción y los puntos pueden tener errores: las palabras dudosas se marcan para
+corregirlas y conviene revisar los puntos contra la grabación.
 
 ## Qué hace
 
