@@ -7,6 +7,7 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
 from meetia.ai.extract import Point
+from meetia.core.colors import COLORS
 from meetia.ui.editors import DELETE, PointEditor
 from meetia.ui.main_window import MainWindow
 from meetia.ui.transcript_view import DOUBT_COLOR
@@ -35,6 +36,12 @@ def contrast(a: QColor, b: QColor) -> float:
         return 0.2126 * parts[0] + 0.7152 * parts[1] + 0.0722 * parts[2]
     low, high = sorted((luminance(a), luminance(b)))
     return (high + 0.05) / (low + 0.05)
+
+
+@pytest.mark.parametrize("category", COLORS)
+def test_the_colors_of_the_cards_can_be_read(category: str) -> None:
+    accent, background = COLORS[category]
+    assert contrast(QColor(accent), QColor(background)) >= 4.5
 
 
 def test_the_audio_follows_the_slider(app, window: MainWindow, monkeypatch: pytest.MonkeyPatch) -> None:

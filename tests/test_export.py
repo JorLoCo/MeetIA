@@ -56,7 +56,7 @@ def test_html_has_colored_cards_and_escapes_text() -> None:
     assert page.startswith("<!DOCTYPE html>") and '<html lang="es">' in page
     assert "<h1>Reunión tienda online</h1>" in page and "2026-03-17 · 12:34 · 4 puntos" in page
     assert page.index("Requerimientos (2)") < page.index("Decisiones (1)") < page.index("Dudas sin resolver (1)")
-    assert '--accent: #2b8a3e; --bg: #ebf8ee' in page  # decisiones, como en la app
+    assert '--accent: #237a35; --bg: #ebf8ee' in page  # decisiones, como en la app
     assert '<span class="time">0:14</span><span>Pagar con tarjeta y transferencia.</span>' in page
     assert "¿&lt;script&gt; o &amp; ?" in page and "<script>" not in page
 
