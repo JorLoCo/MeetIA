@@ -90,6 +90,21 @@ def test_only_the_next_step_stands_out(app, window: MainWindow) -> None:
     assert not any(b.property("primary") for b in buttons)
 
 
+def test_changing_the_language_says_when_it_applies(app, window: MainWindow) -> None:
+    def choose(code: str) -> None:
+        index = window.language.findData(code)
+        window.language.setCurrentIndex(index)
+        window.language.activated.emit(index)
+
+    choose("en")
+    assert window.status.text() == ""  # sin reunión abierta no hay nada que aclarar
+    window.transcript = Transcript("es", "small", (Word("Hola.", 0, 1),))
+    choose("es")  # el de la reunión abierta
+    assert window.status.text() == ""
+    choose("en")
+    assert "próxima grabación" in window.status.text()
+
+
 def test_buttons_answer_to_the_press_and_the_focus(app, window: MainWindow) -> None:
     window.stack.setCurrentIndex(1)
     for button in (window.open_button, window.player.play_button):

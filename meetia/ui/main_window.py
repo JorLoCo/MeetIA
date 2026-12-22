@@ -171,6 +171,9 @@ class MainWindow(QMainWindow):
         self.language = QComboBox()
         for code, name in LANGUAGES.items():
             self.language.addItem(name, code)
+        self.language.setToolTip("Idioma con que se transcribe la próxima grabación que abras")
+        self.language.setAccessibleName("Idioma de la grabación")
+        self.language.activated.connect(self._language_chosen)
         top = QHBoxLayout()
         top.addWidget(title)
         top.addStretch(1)
@@ -386,6 +389,10 @@ class MainWindow(QMainWindow):
                                 "La reunión es de esta grabación, que ya no está ahí:\n"
                                 + "\n".join(str(p) for p in missing))
             return
+        if self.cancel_button.isEnabled():  # antes de tocar el idioma, que es de la actual
+            if not self.ask_abandon():
+                return
+            self.cancel()
         index = self.language.findData(language)
         if index >= 0:
             self.language.setCurrentIndex(index)
@@ -500,6 +507,12 @@ class MainWindow(QMainWindow):
         self.setWindowTitle(f"MeetIA — {parts[0].name}{self._more_parts(parts)}")
         self.player.set_parts(parts)
         self._start_transcription(self._parts)
+
+    def _language_chosen(self) -> None:
+        """Con una reunión abierta, avisa de que el idioma elegido no la cambia."""
+        if self.transcript is not None and (self.language.currentData() or "auto") != self._language:
+            self.status.setText(f"Idioma «{self.language.currentText()}»: se usará en la próxima grabación "
+                                "que abras; esta no cambia")
 
     # --- Transcribir --------------------------------------------------------------
 
