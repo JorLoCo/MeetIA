@@ -91,7 +91,10 @@ class PointEditor(QDialog):
         # Aparte, a la izquierda: que no se confunda con «Guardar».
         self.delete_button = QPushButton("Borrar el punto")
         self.delete_button.setAutoDefault(False)
-        self.delete_button.setStyleSheet(f"color: {DOUBT_COLOR};")
+        # Con fondo propio: el de los botones de la ventana es azul y el rojo no se leería.
+        self.delete_button.setStyleSheet(
+            f"QPushButton {{ background: white; color: {DOUBT_COLOR}; border: 1px solid {DOUBT_COLOR}; }}"
+            "QPushButton:hover, QPushButton:focus { background: #fff0f0; }")
         self.save_button.clicked.connect(self._save)
         self.delete_button.clicked.connect(lambda: self.done(DELETE))
         cancel.clicked.connect(self.reject)
