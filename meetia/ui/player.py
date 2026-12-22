@@ -19,6 +19,9 @@ from meetia.core.transcript import format_time
 
 # Al saltar a un punto se empieza un poco antes, para oír el principio de la frase.
 SEEK_LEAD_US = 1_000_000
+# Lo que avanza la barra con las flechas y con Re Pág y Av Pág.
+KEY_STEP_MS = 5_000
+PAGE_STEP_MS = 30_000
 
 _LOADED = (QMediaPlayer.MediaStatus.LoadedMedia, QMediaPlayer.MediaStatus.BufferedMedia)
 
@@ -45,7 +48,12 @@ class PlayerBar(QWidget):
         self.play_button.setObjectName("play")
         self.play_button.clicked.connect(self.toggle)
         self.slider = QSlider(Qt.Orientation.Horizontal)
-        self.slider.sliderMoved.connect(lambda ms: self._seek(ms, self.playing))
+        self.slider.setSingleStep(KEY_STEP_MS)
+        self.slider.setPageStep(PAGE_STEP_MS)
+        # sliderMoved solo avisa al arrastrar; actionTriggered, también con un clic en la barra,
+        # las teclas y la rueda. sliderPosition ya es la posición nueva.
+        self.slider.actionTriggered.connect(
+            lambda _action: self._seek(self.slider.sliderPosition(), self.playing))
         self.position_label = QLabel("0:00 / 0:00")
         self.position_label.setObjectName("position")
 
