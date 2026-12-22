@@ -2,12 +2,12 @@
 
 import pytest
 from PySide6.QtCore import QPoint, Qt
-from PySide6.QtGui import QColor
+from PySide6.QtGui import QColor, QContextMenuEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
 from meetia.ai.extract import Point
-from meetia.ui.editors import PointEditor
+from meetia.ui.editors import DELETE, PointEditor
 from meetia.ui.main_window import MainWindow
 from meetia.ui.transcript_view import DOUBT_COLOR
 
@@ -100,6 +100,65 @@ def test_a_job_does_not_leave_the_focus_on_a_button(app, window: MainWindow) -> 
     window.cancel_button.setFocus()
     window._set_busy(False)
     assert window.lines.hasFocus()
+
+
+def test_points_work_with_the_keyboard(app, window: MainWindow, monkeypatch: pytest.MonkeyPatch) -> None:
+    window.points_found = [Point("ideas", "Pagos con tarjeta", 65_000_000),
+                           Point("ideas", "Avisos por correo", 90_000_000),
+                           Point("tareas", "Enviar el presupuesto", 5_000_000)]
+    window.show_points(window.points_found)
+    window.stack.setCurrentIndex(1)
+    app.processEvents()
+    played: list[int] = []
+    monkeypatch.setattr(window.player, "play_from", played.append)
+
+    first, second = window.points.rows[:2]
+    assert first.accessibleName() == "1:05 Pagos con tarjeta"
+    window.points.setFocus()
+    before = first.grab().toImage()
+    QTest.keyClick(window.points, Qt.Key.Key_Tab)
+    assert first.hasFocus() and first.grab().toImage() != before  # se ve cuál tiene el foco
+    QTest.keyClick(first, Qt.Key.Key_Return)
+    assert played == [65_000_000]
+    QTest.keyClick(first, Qt.Key.Key_Tab)
+    assert second.hasFocus()
+
+    # F2 lo corrige; el foco sigue en su lugar aunque las filas se vuelvan a crear.
+    edited: list[str] = []
+
+    def delete(dialog) -> int:
+        edited.append(dialog.point.text)
+        return DELETE
+
+    monkeypatch.setattr(PointEditor, "exec", delete)
+    QTest.keyClick(second, Qt.Key.Key_F2)
+    app.processEvents()
+    assert edited == ["Avisos por correo"]
+    assert [r.point.text for r in window.points.rows] == ["Pagos con tarjeta", "Enviar el presupuesto"]
+    assert window.points.rows[1].hasFocus()
+
+
+def test_the_menu_key_opens_the_menu_of_the_point(app, window: MainWindow,
+                                                  monkeypatch: pytest.MonkeyPatch) -> None:
+    window.show_points([Point("ideas", "Pagos con tarjeta", 0)])
+    window.stack.setCurrentIndex(1)
+    app.processEvents()
+    (row,) = window.points.rows
+    opened: list[str] = []
+
+    class FakeMenu:
+        def exec(self, _pos) -> None:
+            opened.append(row.point.text)
+
+        def deleteLater(self) -> None:  # noqa: N802
+            pass
+
+    monkeypatch.setattr(row, "menu", FakeMenu)
+    row.setFocus()
+    event = QContextMenuEvent(QContextMenuEvent.Reason.Keyboard, row.rect().center(),
+                              row.mapToGlobal(row.rect().center()))
+    QApplication.sendEvent(row, event)
+    assert opened == ["Pagos con tarjeta"]
 
 
 def test_the_delete_button_can_be_read(app, window: MainWindow) -> None:

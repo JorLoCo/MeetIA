@@ -7,7 +7,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QContextMenuEvent, QMouseEvent
+from PySide6.QtGui import QContextMenuEvent, QKeyEvent, QMouseEvent
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QMenu, QScrollArea, QVBoxLayout, QWidget
 
 from meetia.ai.extract import CATEGORIES, MAIN, Category, Point, sections
@@ -34,8 +34,12 @@ class PointRow(QFrame):
         self.setObjectName("pointRow")
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setToolTip(f"Escuchar desde {format_time(point.start_us)}")
-        self.setStyleSheet("#pointRow { border-radius: 6px; }"
-                           "#pointRow:hover { background: rgba(0, 0, 0, 0.06); }")
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setAccessibleName(f"{format_time(point.start_us)} {point.text}")
+        # El borde existe siempre, transparente, para que nada se mueva al recibir el foco.
+        self.setStyleSheet("#pointRow { border: 2px solid transparent; border-radius: 6px; }"
+                           "#pointRow:hover { background: rgba(0, 0, 0, 0.06); }"
+                           f"#pointRow:focus {{ border-color: {accent}; }}")
         self.time_label = QLabel(format_time(point.start_us))
         self.time_label.setStyleSheet(f"color: {accent}; font-weight: 600;")
         self.time_label.setAlignment(Qt.AlignmentFlag.AlignTop)
@@ -44,7 +48,7 @@ class PointRow(QFrame):
         self.text_label.setWordWrap(True)
         self.text_label.setStyleSheet(f"color: {TEXT_COLOR};")
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(6, 4, 6, 4)
+        layout.setContentsMargins(4, 2, 4, 2)  # más los 2 px del borde
         layout.addWidget(self.time_label)
         layout.addWidget(self.text_label, 1)
 
@@ -57,6 +61,15 @@ class PointRow(QFrame):
         if event.button() == Qt.MouseButton.LeftButton:
             self.edit_requested.emit(self.point)
         super().mouseDoubleClickEvent(event)
+
+    def keyPressEvent(self, event: QKeyEvent) -> None:  # noqa: N802
+        """Enter lo escucha y F2 lo corrige; la tecla de menú abre el de clic derecho."""
+        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            self.clicked.emit(self.point.start_us)
+        elif event.key() == Qt.Key.Key_F2:
+            self.edit_requested.emit(self.point)
+        else:
+            super().keyPressEvent(event)
 
     def menu(self) -> QMenu:
         """Lo que se puede hacer con el punto: corregirlo, cambiarlo de apartado o borrarlo."""
@@ -120,6 +133,9 @@ class PointsView(QScrollArea):
         return [row for card in self.cards for row in card.rows]
 
     def show_points(self, points: Sequence[Point], empty_text: str = "") -> None:
+        # Corregir o borrar vuelve a crear las filas: el foco sigue en el mismo lugar.
+        focused = self.window().focusWidget()
+        position = next((i for i, row in enumerate(self.rows) if row is focused), None)
         content = QWidget()
         content.setObjectName("pointsContent")
         content.setStyleSheet("#pointsContent { background: transparent; }")
@@ -167,3 +183,5 @@ class PointsView(QScrollArea):
             label.setAlignment(Qt.AlignmentFlag.AlignCenter)
             outer.addWidget(label, 1)
         self.setWidget(content)  # reemplaza (y borra) las tarjetas anteriores
+        if position is not None and self.rows:
+            self.rows[min(position, len(self.rows) - 1)].setFocus()

@@ -832,7 +832,8 @@ class MainWindow(QMainWindow):
     def _point_tooltip(self, start_us: int) -> str:
         """Lo que se dijo en la transcripción alrededor del minuto del punto."""
         tip = (f"<b>Clic para escuchar desde {format_time(start_us)}</b><br>"
-               "Doble clic para corregirlo · clic derecho para más opciones")
+               "Doble clic para corregirlo · clic derecho para más opciones<br>"
+               "Con el teclado: Enter para escuchar, F2 para corregir")
         index = line_at(self._transcript_lines, start_us)
         if index is None:
             return tip
