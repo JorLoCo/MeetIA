@@ -114,6 +114,7 @@ LABELS = {c.key: c.label for c in CATEGORIES}
 EDIT_LINE = "Corregir la frase…"
 TIME_GAP = "    "  # entre el minuto y el texto de cada frase
 UNDO_LIMIT = 100  # correcciones que se pueden deshacer
+OPEN_HINT = "Arrastra aquí una grabación de la reunión\no pulsa «Abrir grabación…»"
 LINES_HELP ="Clic para escuchar · doble clic, Enter o F2 para corregir"
 NO_POINTS_YET ="Pulsa «Extraer puntos» para buscar los puntos importantes de la reunión."
 
@@ -197,11 +198,12 @@ class MainWindow(QMainWindow):
         status_row.addWidget(self.status, 1)
         status_row.addWidget(self.progress, 1)
         status_row.addWidget(self.cancel_button)
+        self.hint = QLabel()  # lo que se ve mientras no hay transcripción
         self._set_busy(False)
 
-        hint = QLabel("Arrastra aquí una grabación de la reunión\no pulsa «Abrir grabación…»")
-        hint.setObjectName("hint")
-        hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.hint.setObjectName("hint")
+        self.hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.hint.setWordWrap(True)
         self.lines = QListWidget()
         self.lines.setWordWrap(True)
         self.lines.setToolTip(LINES_HELP)
@@ -253,7 +255,7 @@ class MainWindow(QMainWindow):
         self.tabs.addTab(self.transcript_tab, "Transcripción")
         self.tabs.addTab(self.points, "Puntos")
         self.stack = QStackedWidget()
-        self.stack.addWidget(hint)
+        self.stack.addWidget(self.hint)
         self.stack.addWidget(self.tabs)
 
         layout = QVBoxLayout()
@@ -442,6 +444,25 @@ class MainWindow(QMainWindow):
         box.exec()
         return box.clickedButton() is join
 
+    @staticmethod
+    def _more_parts(parts: list[Path]) -> str:
+        return f" (y {len(parts) - 1} parte{'s' if len(parts) > 2 else ''} más)" if len(parts) > 1 else ""
+
+    def ask_abandon(self) -> bool:
+        """Si cancelar el trabajo en curso para abrir otra grabación."""
+        job = "transcripción" if self.transcript is None else "extracción de puntos"
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Icon.Question)
+        box.setWindowTitle(f"Hay una {job} en curso")
+        box.setText(f"La {job} de «{self._parts[0].name}» no ha terminado.")
+        box.setInformativeText("Si abres otra grabación, se cancela y se pierde lo avanzado.")
+        leave = box.addButton("Cancelarla y abrir la otra", QMessageBox.ButtonRole.DestructiveRole)
+        stay = box.addButton("Seguir con la actual", QMessageBox.ButtonRole.RejectRole)
+        box.setDefaultButton(stay)
+        box.setEscapeButton(stay)
+        box.exec()
+        return box.clickedButton() is leave
+
     def open_parts(self, parts: list[Path], destination: Path | None = None, *,
                    place: MeetingPlace | None = None) -> None:
         """Abre una grabación (sus partes, en orden) como una sola reunión."""
@@ -451,6 +472,8 @@ class MainWindow(QMainWindow):
         missing = [p for p in parts if not p.is_file()]
         if missing:
             QMessageBox.warning(self, "No se encontró", f"No existe el archivo:\n{missing[0]}")
+            return
+        if self.cancel_button.isEnabled() and not self.ask_abandon():
             return
         if place is None:
             if destination is None:
@@ -474,8 +497,7 @@ class MainWindow(QMainWindow):
         self.points.show_points([], NO_POINTS_YET)
         self.tabs.setCurrentWidget(self.transcript_tab)
         self.stack.setCurrentIndex(0)
-        more = f" (y {len(parts) - 1} parte{'s' if len(parts) > 2 else ''} más)" if len(parts) > 1 else ""
-        self.setWindowTitle(f"MeetIA — {parts[0].name}{more}")
+        self.setWindowTitle(f"MeetIA — {parts[0].name}{self._more_parts(parts)}")
         self.player.set_parts(parts)
         self._start_transcription(self._parts)
 
@@ -495,6 +517,8 @@ class MainWindow(QMainWindow):
         signals = self._signals
         self.progress.setValue(0)
         self.status.setText("Preparando…")
+        self.hint.setText(f"Transcribiendo «{parts[0].name}»{self._more_parts(parts)}\n"
+                          "Mientras tanto, puedes escucharla abajo")
         self._set_busy(True)
 
         def work(app_cancel: threading.Event) -> Transcript:
@@ -886,6 +910,8 @@ class MainWindow(QMainWindow):
         # Al empezar y al terminar un trabajo cambian los botones disponibles.
         if isinstance(self.focusWidget(), (QAbstractButton, QComboBox)):
             self._focus_content()
+        if not busy:
+            self.hint.setText(OPEN_HINT)
         self.progress.setVisible(busy)
         self.cancel_button.setVisible(busy)
         self.cancel_button.setEnabled(busy)

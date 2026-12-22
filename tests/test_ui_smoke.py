@@ -21,7 +21,7 @@ from meetia.store import MeetingPlace, load_points, load_transcript, save_transc
 from meetia.ui.cards import AI_NOTICE, DELETE, EDIT_TEXT, MOVE_TO, PointsView
 from meetia.ui.editors import DELETE as EDITOR_DELETE
 from meetia.ui.editors import NEXT, LineEditor, PointEditor
-from meetia.ui.main_window import CANCEL, OTHER_NAME, REPLACE, MainWindow
+from meetia.ui.main_window import CANCEL, OPEN_HINT, OTHER_NAME, REPLACE, MainWindow
 from meetia.ui.player import PlayerBar
 from meetia.ui.transcript_view import DOUBTS_ROLE
 
@@ -819,6 +819,46 @@ def test_cancel(app, tools: FFmpegTools, beeps: Path, monkeypatch: pytest.Monkey
     assert window.cancel_button.isEnabled()
     window.cancel()
     assert window.status.text() == "Transcripción cancelada" and window.transcript is None
+    window.close()
+
+
+def test_opening_another_recording_asks_before_cancelling(
+        app, tools: FFmpegTools, beeps: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def slow(ffmpeg, path, config, cancel, on_progress, on_status, place):
+        while not cancel.is_set():
+            time.sleep(0.01)
+        raise ToolCancelled("cancelada")
+
+    monkeypatch.setattr("meetia.ui.main_window.transcribe_file", slow)
+    folder = tmp_path / "otra"
+    folder.mkdir()
+    other = folder / "otra.wav"
+    shutil.copy(beeps, other)
+    window = MainWindow(tools)
+    assert window.hint.text() == OPEN_HINT
+    window.open_path(beeps)
+    assert window.hint.text().startswith(f"Transcribiendo «{beeps.name}»")
+    first = window._job_cancel
+
+    texts: list[str] = []
+
+    def answer(label: str) -> None:
+        def click() -> None:
+            box = QApplication.activeModalWidget()
+            texts.append(box.text())
+            next(b for b in box.buttons() if b.text() == label).click()
+        QTimer.singleShot(0, click)
+
+    answer("Seguir con la actual")
+    window.open_path(other)
+    assert not first.is_set() and beeps.name in window.windowTitle()
+    answer("Cancelarla y abrir la otra")
+    window.open_path(other)
+    assert first.is_set() and "otra.wav" in window.windowTitle()
+    assert window.hint.text().startswith("Transcribiendo «otra.wav»")
+    assert texts == [f"La transcripción de «{beeps.name}» no ha terminado."] * 2
+    window.cancel()
+    assert window.hint.text() == OPEN_HINT
     window.close()
 
 
