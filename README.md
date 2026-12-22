@@ -56,7 +56,9 @@ corregirlas y conviene revisar los puntos contra la grabación.
   principal», escucharlo o borrarlo; con clic derecho también se puede cambiar de apartado o
   borrar. Los cambios se guardan en el `.meetia`, en `- puntos.md` y en `- puntos.html`.
 - «Deshacer» (o Ctrl+Z) vuelve atrás, una por una, las correcciones de puntos y frases, hasta
-  que se abre otra reunión o se extraen los puntos de nuevo.
+  que se abre otra reunión. También recupera los puntos anteriores después de «Extraer de nuevo».
+- Con el teclado, Tab recorre los botones y los puntos. En un punto, Enter lo reproduce y F2 lo
+  corrige.
 - «Exportar…» guarda los puntos de una reunión en Markdown (`.md`) o como página web con las
   tarjetas de colores (`.html`), que se puede abrir en el navegador o imprimir a PDF.
 
