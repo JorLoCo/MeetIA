@@ -749,6 +749,36 @@ def test_long_meeting_times_survive_the_click_signal(app) -> None:
     assert received == [three_hours]
 
 
+@pytest.mark.parametrize("new", [[Point("ideas", "Otro punto", 0)], []])
+def test_extracting_again_can_be_undone(app, tools: FFmpegTools, beeps: Path, destination: Path,
+                                        monkeypatch: pytest.MonkeyPatch, new: list[Point]) -> None:
+    monkeypatch.setattr("meetia.ui.main_window.transcribe_file",
+                        lambda *a, **k: transcribe.Transcript("es", "small", (Word("Hola.", 0, 1),)))
+    results = [[Point("tareas", "Enviar el presupuesto", 0)], new]
+    monkeypatch.setattr("meetia.ui.main_window.extract_points", lambda *a, **k: results.pop(0))
+    window = MainWindow(tools)
+    window.open_path(beeps)
+    wait_until(app, lambda: window.transcript is not None)
+    window.start_extraction()
+    wait_until(app, lambda: window.points_found is not None)
+    assert not window.undo_button.isEnabled()  # la primera vez no hay puntos a los que volver
+    original = window.points_found
+    window._change_point(0, Point("tareas", "Enviar el presupuesto final", 0), "Punto corregido")
+    corrected = window.points_found
+
+    window.start_extraction()
+    wait_until(app, lambda: window.points_found == new)
+    assert window.status.text().endswith("Ctrl+Z recupera los de antes")
+    window.undo()
+    assert window.points_found == corrected
+    assert [r.text_label.text() for r in window.points.rows] == ["Enviar el presupuesto final"]
+    assert "Enviar el presupuesto final" in (destination / "reunión del lunes - puntos.md").read_text(
+        encoding="utf-8")
+    window.undo()  # y también la corrección de antes
+    assert window.points_found == original
+    window.close()
+
+
 def test_extraction_error_and_cancel(app, tools: FFmpegTools, beeps: Path,
                                      monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("meetia.ui.main_window.transcribe_file",

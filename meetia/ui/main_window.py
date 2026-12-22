@@ -697,10 +697,17 @@ class MainWindow(QMainWindow):
     def _extracted(self, job_id: int, points: list[Point], llm_model: str) -> None:
         if job_id != self._job_id:
             return
-        self._forget_corrections()  # los puntos son otros: lo de antes ya no se deshace
+        replaced = self.points_found is not None
+        if replaced:  # «Extraer de nuevo»: los puntos de antes, con sus correcciones, se recuperan
+            self._remember("Extracción nueva")
+        else:
+            self._forget_corrections()  # antes no había puntos a los que volver
         self.points_found = points
         self._set_busy(False)
         self.show_points(points)
+        if replaced:
+            found = f"{len(points)} puntos nuevos" if points else "No se encontraron puntos importantes"
+            self.status.setText(f"{found} · Ctrl+Z recupera los de antes")
         if self._parts and self.place is not None and self.transcript is not None:
             if not save_points(self.place, self._parts, self.transcript, self._language,
                                points, llm_model):
