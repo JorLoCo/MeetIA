@@ -76,6 +76,7 @@ from meetia.store import (
 from meetia.ui.cards import PointsView
 from meetia.ui.editors import DELETE, NEXT, LineEditor, PointEditor, set_primary
 from meetia.ui.player import PlayerBar
+from meetia.ui.status import StatusLabel
 from meetia.ui.tasks import BackgroundTasks
 from meetia.ui.transcript_view import DOUBTS_ROLE, LineDelegate
 
@@ -189,11 +190,12 @@ class MainWindow(QMainWindow):
         self._update_undo()
         QShortcut(QKeySequence.StandardKey.Undo, self, self.undo)
 
-        self.status = QLabel("")
+        self.status = StatusLabel()
         self.status.setObjectName("status")
         self.progress = QProgressBar()
         self.progress.setRange(0, 1000)
         self.progress.setTextVisible(False)
+        self.progress.setAccessibleName("Avance")
         self.cancel_button = QPushButton("Cancelar")
         self.cancel_button.setObjectName("cancel")
         self.cancel_button.clicked.connect(self.cancel)
@@ -208,6 +210,7 @@ class MainWindow(QMainWindow):
         self.hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.hint.setWordWrap(True)
         self.lines = QListWidget()
+        self.lines.setAccessibleName("Frases de la transcripción")
         self.lines.setWordWrap(True)
         self.lines.setToolTip(LINES_HELP)
         self.lines.itemClicked.connect(self._play_item)
@@ -222,6 +225,7 @@ class MainWindow(QMainWindow):
         self.lines.setItemDelegate(LineDelegate(self.lines))
         self.lines.setResizeMode(QListView.ResizeMode.Adjust)  # vuelve a ajustar al cambiar el ancho
         self.doubt = QSpinBox()
+        self.doubt.setAccessibleName("Confianza por debajo de la cual una palabra es dudosa")
         self.doubt.setRange(0, 100)
         self.doubt.setSingleStep(5)
         self.doubt.setSuffix(" %")

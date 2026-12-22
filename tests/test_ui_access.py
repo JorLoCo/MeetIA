@@ -105,6 +105,32 @@ def test_changing_the_language_says_when_it_applies(app, window: MainWindow) -> 
     assert "próxima grabación" in window.status.text()
 
 
+def test_a_long_status_does_not_widen_the_window(app, window: MainWindow) -> None:
+    width = window.minimumSizeHint().width()
+    message = "Reproduciendo desde 1:03 · en la transcripción, 1:02: " + "una frase muy larga " * 20
+    window.status.setText(message)
+    app.processEvents()
+    assert window.minimumSizeHint().width() == width
+    assert window.status.text() == message == window.status.toolTip()
+    assert window.status.shown_text().endswith("…")
+    window.status.setText("Listo")
+    assert window.status.shown_text() == "Listo" and window.status.toolTip() == ""
+    # Al ensanchar la ventana se vuelve a ver entero.
+    window.status.setText("Un mensaje de estado que no cabe en la ventana si es estrecha, pero sí en una ancha "
+                          "porque tampoco es tan largo")
+    window.resize(width, 500)
+    app.processEvents()
+    assert window.status.shown_text().endswith("…")
+    window.resize(1400, 500)
+    app.processEvents()
+    assert window.status.shown_text() == window.status.text()
+
+
+def test_controls_have_a_name_for_screen_readers(window: MainWindow) -> None:
+    for control in (window.language, window.progress, window.lines, window.doubt, window.player.slider):
+        assert control.accessibleName()
+
+
 def test_buttons_answer_to_the_press_and_the_focus(app, window: MainWindow) -> None:
     window.stack.setCurrentIndex(1)
     for button in (window.open_button, window.player.play_button):

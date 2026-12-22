@@ -48,6 +48,7 @@ class PlayerBar(QWidget):
         self.play_button.setObjectName("play")
         self.play_button.clicked.connect(self.toggle)
         self.slider = QSlider(Qt.Orientation.Horizontal)
+        self.slider.setAccessibleName("Posición en la grabación")
         self.slider.setSingleStep(KEY_STEP_MS)
         self.slider.setPageStep(PAGE_STEP_MS)
         # sliderMoved solo avisa al arrastrar; actionTriggered, también con un clic en la barra,

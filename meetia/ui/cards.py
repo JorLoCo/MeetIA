@@ -16,7 +16,7 @@ from meetia.core.transcript import format_time
 
 EDIT_TEXT = "Corregir…"
 MOVE_TO = "Cambiar de apartado"
-DELETE = "Borrar el punto…"
+DELETE = "Borrar el punto"  # sin puntos suspensivos: no pregunta, se deshace con Ctrl+Z
 AI_NOTICE = "Puntos generados por IA: revísalos contra la grabación"
 
 
