@@ -74,7 +74,7 @@ from meetia.store import (
     save_points,
 )
 from meetia.ui.cards import PointsView
-from meetia.ui.editors import DELETE, NEXT, LineEditor, PointEditor
+from meetia.ui.editors import DELETE, NEXT, LineEditor, PointEditor, set_primary
 from meetia.ui.player import PlayerBar
 from meetia.ui.tasks import BackgroundTasks
 from meetia.ui.transcript_view import DOUBTS_ROLE, LineDelegate
@@ -84,9 +84,18 @@ QMainWindow { background: #f6f7fb; }
 #title { font-size: 20px; font-weight: 600; color: #2b2d42; }
 #hint { font-size: 15px; color: #6c7086; }
 #status { color: #4a4e69; }
-QPushButton { padding: 6px 14px; border-radius: 6px; background: #4361ee; color: white; }
-QPushButton:disabled { background: #b8c0e8; }
-QPushButton#cancel { background: #ef476f; }
+QPushButton { padding: 5px 13px; border: 1px solid #c3c9de; border-radius: 6px;
+              background: white; color: #2b2d42; }
+QPushButton:hover { background: #eef1fb; }
+QPushButton:pressed { background: #d5dcf5; }
+QPushButton:focus { border: 2px solid #4361ee; padding: 4px 12px; }
+QPushButton[primary="true"] { background: #4361ee; border-color: #4361ee; color: white; }
+QPushButton[primary="true"]:hover { background: #3a56d4; }
+QPushButton[primary="true"]:pressed { background: #2c43ab; }
+QPushButton[primary="true"]:focus { border-color: #1b2a70; }
+QPushButton#cancel { border-color: #c9284f; color: #c9284f; }
+QPushButton:disabled, QPushButton[primary="true"]:disabled {
+              background: #f0f1f6; border-color: #e0e3ee; color: #8a8fa8; }
 #position { color: #4a4e69; }
 #hintSmall { color: #6c7086; }
 QListWidget { background: white; border: 1px solid #dde1ee; border-radius: 8px; font-size: 14px; }
@@ -885,6 +894,11 @@ class MainWindow(QMainWindow):
         self.extract_button.setEnabled(not busy and has_text)
         self.export_button.setEnabled(not busy and self.points_found is not None)
         self.extract_button.setText("Extraer de nuevo" if self.points_found is not None else "Extraer puntos")
+        # Destacado, solo el botón del paso que sigue.
+        following = (None if busy else self.open_button if not has_text
+                     else self.extract_button if self.points_found is None else self.export_button)
+        for button in (self.open_button, self.extract_button, self.export_button):
+            set_primary(button, button is following)
 
     def closeEvent(self, event) -> None:  # noqa: N802
         if self._job_cancel is not None:

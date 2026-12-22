@@ -8,6 +8,7 @@ from PySide6.QtWidgets import QApplication
 
 from meetia.ai.extract import Point
 from meetia.core.colors import COLORS
+from meetia.core.transcript import Transcript, Word
 from meetia.ui.editors import DELETE, PointEditor
 from meetia.ui.main_window import MainWindow
 from meetia.ui.transcript_view import DOUBT_COLOR
@@ -71,6 +72,37 @@ def test_the_audio_follows_the_slider(app, window: MainWindow, monkeypatch: pyte
     slider.setSliderPosition(200_000)
     slider.setSliderDown(False)
     assert seeks and seeks[-1] == 200_000
+
+
+def test_only_the_next_step_stands_out(app, window: MainWindow) -> None:
+    buttons = (window.open_button, window.extract_button, window.export_button)
+
+    def primary() -> list:
+        window._set_busy(False)
+        return [b for b in buttons if b.property("primary")]
+
+    assert primary() == [window.open_button]
+    window.transcript = Transcript("es", "small", (Word("Hola.", 0, 1),))
+    assert primary() == [window.extract_button]
+    window.points_found = []
+    assert primary() == [window.export_button]
+    window._set_busy(True)
+    assert not any(b.property("primary") for b in buttons)
+
+
+def test_buttons_answer_to_the_press_and_the_focus(app, window: MainWindow) -> None:
+    window.stack.setCurrentIndex(1)
+    for button in (window.open_button, window.player.play_button):
+        button.setEnabled(True)
+        window.lines.setFocus()
+        app.processEvents()
+        normal = button.grab().toImage()
+        button.setDown(True)
+        assert button.grab().toImage() != normal
+        button.setDown(False)
+        assert button.grab().toImage() == normal
+        button.setFocus()
+        assert button.grab().toImage() != normal
 
 
 def test_space_presses_the_focused_button_or_plays(app, window: MainWindow,

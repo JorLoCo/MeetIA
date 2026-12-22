@@ -36,6 +36,13 @@ def clean(text: str) -> str:
     return " ".join(text.split())
 
 
+def set_primary(button: QPushButton, primary: bool = True) -> None:
+    """Destaca (o deja de destacar) un botón; cómo se ve lo dice el estilo de la ventana."""
+    button.setProperty("primary", primary)
+    button.style().unpolish(button)  # el estilo no se vuelve a aplicar solo al cambiar una propiedad
+    button.style().polish(button)
+
+
 class TextBox(QPlainTextEdit):
     """Texto de varias líneas a la vista que se escribe como una sola: Enter guarda."""
 
@@ -91,14 +98,16 @@ class PointEditor(QDialog):
         # Aparte, a la izquierda: que no se confunda con «Guardar».
         self.delete_button = QPushButton("Borrar el punto")
         self.delete_button.setAutoDefault(False)
-        # Con fondo propio: el de los botones de la ventana es azul y el rojo no se leería.
+        # Con fondo propio, para que el rojo se lea sea cual sea el de los demás botones.
         self.delete_button.setStyleSheet(
             f"QPushButton {{ background: white; color: {DOUBT_COLOR}; border: 1px solid {DOUBT_COLOR}; }}"
-            "QPushButton:hover, QPushButton:focus { background: #fff0f0; }")
+            "QPushButton:hover { background: #fff0f0; } QPushButton:pressed { background: #ffdcdc; }"
+            f"QPushButton:focus {{ border: 2px solid {DOUBT_COLOR}; }}")
         self.save_button.clicked.connect(self._save)
         self.delete_button.clicked.connect(lambda: self.done(DELETE))
         cancel.clicked.connect(self.reject)
         self.save_button.setDefault(True)
+        set_primary(self.save_button)
         self.text.textChanged.connect(
             lambda: self.save_button.setEnabled(bool(clean(self.text.toPlainText()))))
 
@@ -153,6 +162,7 @@ class LineEditor(QDialog):
         self.next_button.setVisible(has_next)
         cancel.clicked.connect(self.reject)
         save.setDefault(True)
+        set_primary(save)
 
         top = QHBoxLayout()
         top.addWidget(self.info, 1)
