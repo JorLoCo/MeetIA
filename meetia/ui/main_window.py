@@ -11,6 +11,7 @@ from pathlib import Path
 from PySide6.QtCore import QObject, Qt, QTimer, Signal
 from PySide6.QtGui import QDragEnterEvent, QDropEvent, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
+    QAbstractButton,
     QAbstractItemView,
     QComboBox,
     QDialog,
@@ -253,7 +254,13 @@ class MainWindow(QMainWindow):
         layout.addWidget(self.stack, 1)
         self.player = PlayerBar()
         layout.addWidget(self.player)
-        QShortcut(QKeySequence(Qt.Key.Key_Space), self, self.player.toggle)
+        space = QShortcut(QKeySequence(Qt.Key.Key_Space), self, self._space)
+        space.setAutoRepeat(False)
+        # Solo reciben el foco con Tab: después de un clic, Espacio sigue siendo reproducir o pausar.
+        for control in (self.language, self.open_button, self.extract_button, self.export_button,
+                        self.undo_button, self.cancel_button, self.review_button,
+                        self.player.play_button):
+            control.setFocusPolicy(Qt.FocusPolicy.TabFocus)
         central = QWidget()
         central.setLayout(layout)
         self.setCentralWidget(central)
@@ -261,6 +268,29 @@ class MainWindow(QMainWindow):
         self._signals = _Progress(self)
         self._signals.progress.connect(lambda f: self.progress.setValue(round(f * 1000)))
         self._signals.status.connect(self.status.setText)
+
+    # --- Teclado --------------------------------------------------------------------
+
+    def _space(self) -> None:
+        """Espacio pulsa el control que tiene el foco; si no es un botón ni una lista
+        desplegable, reproduce o pausa."""
+        focused = self.focusWidget()
+        if isinstance(focused, QAbstractButton) and focused.isEnabled():
+            focused.click()
+        elif isinstance(focused, QComboBox) and focused.isEnabled():
+            focused.showPopup()
+        else:
+            self.player.toggle()
+
+    def _focus_content(self) -> None:
+        """Lleva el foco a lo que se está viendo, para que no quede en un botón cualquiera
+        cuando el que lo tenía se desactiva."""
+        if self.stack.currentIndex() == 0:
+            self.player.slider.setFocus()
+        elif self.tabs.currentWidget() is self.points:
+            self.points.setFocus()
+        else:
+            self.lines.setFocus()
 
     # --- Abrir --------------------------------------------------------------------
 
@@ -843,6 +873,9 @@ class MainWindow(QMainWindow):
         self._set_busy(False)
 
     def _set_busy(self, busy: bool) -> None:
+        # Al empezar y al terminar un trabajo cambian los botones disponibles.
+        if isinstance(self.focusWidget(), (QAbstractButton, QComboBox)):
+            self._focus_content()
         self.progress.setVisible(busy)
         self.cancel_button.setVisible(busy)
         self.cancel_button.setEnabled(busy)

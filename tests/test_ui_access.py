@@ -66,6 +66,42 @@ def test_the_audio_follows_the_slider(app, window: MainWindow, monkeypatch: pyte
     assert seeks and seeks[-1] == 200_000
 
 
+def test_space_presses_the_focused_button_or_plays(app, window: MainWindow,
+                                                   monkeypatch: pytest.MonkeyPatch) -> None:
+    pressed: list[str] = []
+    monkeypatch.setattr(window.player, "toggle", lambda: pressed.append("reproducir"))
+    button = window.open_button
+    button.clicked.disconnect()
+    button.clicked.connect(lambda: pressed.append("abrir"))
+
+    window.language.setFocus()
+    QTest.keyClick(window.language, Qt.Key.Key_Tab)
+    assert button.hasFocus()
+    QTest.keyClick(button, Qt.Key.Key_Space)
+    assert pressed == ["abrir"]
+
+    window.stack.setCurrentIndex(1)
+    window.lines.setFocus()
+    QTest.keyClick(window.lines, Qt.Key.Key_Space)
+    assert pressed == ["abrir", "reproducir"]
+
+    # Un clic con el ratón no le deja el foco al botón: Espacio sigue reproduciendo.
+    QTest.mouseClick(button, Qt.MouseButton.LeftButton)
+    assert window.lines.hasFocus()
+    QTest.keyClick(window.lines, Qt.Key.Key_Space)
+    assert pressed == ["abrir", "reproducir", "abrir", "reproducir"]
+
+
+def test_a_job_does_not_leave_the_focus_on_a_button(app, window: MainWindow) -> None:
+    window.stack.setCurrentIndex(1)
+    window.open_button.setFocus()
+    window._set_busy(True)
+    assert window.lines.hasFocus()
+    window.cancel_button.setFocus()
+    window._set_busy(False)
+    assert window.lines.hasFocus()
+
+
 def test_the_delete_button_can_be_read(app, window: MainWindow) -> None:
     dialog = PointEditor(Point("ideas", "Pagos con tarjeta", 0), lambda _: None, window)
     dialog.show()
